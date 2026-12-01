@@ -1,0 +1,22 @@
+# Course labs (kept locally only, not tracked in project repo)
+Lab/
+
+# Build artifacts
+build/
+rubiks_scene
+*.o
+*.out
+
+# LaTeX auxiliary files (for future English report in docs/)
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+docs/*.fls
+docs/*.fdb_latexmk
+docs/*.synctex.gz
+
+# Editor / OS clutter
+.DS_Store
+.vscode/
+.idea/
