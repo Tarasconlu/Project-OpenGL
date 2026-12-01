@@ -67,7 +67,6 @@ bool autoRotateCube = false;
 
 bool isInspecting = false;
 float inspectDistance = 1.05f;
-float inspectScaleFactor = 1.0f;
 glm::vec3 currentCubePos(0.0f, 0.35f, 0.0f);
 float currentCubeScale = 0.35f;
 glm::quat currentCubeQuat = glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -113,8 +112,7 @@ void toggleInspectMode() {
         // Start inspecting from the cube's current world orientation
         inspectCubeQuat = currentCubeQuat;
         inspectDistance = 1.05f;
-        inspectScaleFactor = 1.0f;
-        std::cout << "[Inspection] Objet pris en main (Souris = tourner, Molette = zoom, Clic droit = reposer)\n";
+        std::cout << "[Inspection] Objet pris en main (Souris = tourner, Molette = rapprocher/eloigner, Clic droit = reposer)\n";
     } else {
         std::cout << "[Exploration] Objet repose sur la table\n";
     }
@@ -183,12 +181,8 @@ void mouseButtonCallback(GLFWwindow* /*window*/, int button, int action, int /*m
 
 void scrollCallback(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset) {
     if (isInspecting) {
-        // Closer/larger inspection zoom in front of camera
-        inspectDistance = std::clamp(inspectDistance - static_cast<float>(yoffset) * 0.08f, 0.65f, 1.75f);
-        inspectScaleFactor = std::clamp(inspectScaleFactor + static_cast<float>(yoffset) * 0.05f, 0.7f, 1.5f);
-    } else {
-        // Outside inspection, mouse wheel also scales the cube on the table
-        cubeScale = std::clamp(cubeScale + static_cast<float>(yoffset) * 0.03f, 0.15f, 0.80f);
+        // Move the held cube closer/farther without altering its real physical scale
+        inspectDistance = std::clamp(inspectDistance - static_cast<float>(yoffset) * 0.08f, 0.65f, 1.45f);
     }
 }
 
@@ -278,7 +272,7 @@ void processMovement() {
 
     if (isInspecting) {
         targetPos = myCamera.getPosition() + myCamera.getFrontDirection() * inspectDistance;
-        targetScale = cubeScale * inspectScaleFactor;
+        targetScale = cubeScale;
         targetQuat = inspectCubeQuat;
     } else {
         targetPos = glm::vec3(tableCubeXZ.x, cubeScale, tableCubeXZ.z);
