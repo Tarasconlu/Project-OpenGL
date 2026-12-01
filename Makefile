@@ -7,7 +7,7 @@ ifneq ($(wildcard /run/host/usr/include),)
 endif
 
 ifneq ($(wildcard /run/host/usr/lib64/libglfw.so),)
-	LDFLAGS = -lGL /run/host/usr/lib64/libglfw.so /run/host/usr/lib64/libGLEW.so -Wl,-rpath,/run/host/usr/lib64
+	LDFLAGS = -lGL /run/host/usr/lib64/libglfw.so /run/host/usr/lib64/libGLEW.so -Wl,-rpath,/usr/lib/x86_64-linux-gnu:/run/host/usr/lib64
 else
 	LDFLAGS = -lGL -lglfw -lGLEW
 endif

@@ -227,7 +227,12 @@ void processMovement() {
     }
 }
 
+static void glfwErrorCallback(int error, const char* description) {
+    std::cerr << "GLFW Error (" << error << "): " << description << "\n";
+}
+
 bool initOpenGLWindow() {
+    glfwSetErrorCallback(glfwErrorCallback);
     if (!glfwInit()) {
         std::cerr << "ERROR: could not start GLFW3\n";
         return false;
@@ -258,8 +263,11 @@ bool initOpenGLWindow() {
 
 #if !defined(__APPLE__)
     glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK) {
-        std::cerr << "ERROR: could not initialize GLEW\n";
+    GLenum glewErr = glewInit();
+    // Under pure Wayland (EGL without X11), GLEW reports GLEW_ERROR_NO_GLX_DISPLAY (4) after loading GL functions
+    if (glewErr != GLEW_OK && glewErr != GLEW_ERROR_NO_GLX_DISPLAY) {
+        std::cerr << "ERROR: could not initialize GLEW: "
+                  << glewGetErrorString(glewErr) << "\n";
         return false;
     }
 #endif
