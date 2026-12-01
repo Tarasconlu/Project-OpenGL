@@ -4,10 +4,11 @@
 in vec3 fNormal;
 in vec4 fPosEye;
 in vec2 fTexCoords;
+in vec4 fPosLightSpace;
 
 out vec4 fColor; // Final RGBA pixel color displayed on screen
 
-// 1. Overhead zenithal spotlight (main dramatic cone light)
+// 1. Overhead zenithal spotlight (main dramatic cone light + casts shadows)
 uniform vec3 spotLightPosEye;
 uniform vec3 spotLightDirEye;
 uniform vec3 spotLightColor;
@@ -32,6 +33,9 @@ uniform float flashOuterCutOff;
 uniform int fogEnabled;
 uniform float fogDensity;
 
+// Shadow map texture generated during Pass 1 from the hanging lamp's viewpoint
+uniform sampler2D shadowMap;
+
 // Material, textures, and rendering mode controls
 uniform sampler2D diffuseTexture;
 uniform sampler2D specularTexture;
@@ -43,6 +47,36 @@ uniform float shininess;
 uniform int flatShading;
 uniform int isEmissive;
 
+// Compute soft shadow factor (0.0 = fully lit, 1.0 = completely in shadow) using 3x3 PCF filtering
+float computeShadowPCF(vec3 normalEye, vec3 lightDirN)
+{
+    // Perspective divide transforms clip space into Normalized Device Coordinates [-1, 1]
+    vec3 projCoords = fPosLightSpace.xyz / fPosLightSpace.w;
+    // Remap from [-1, 1] to texture coordinates [0, 1]
+    projCoords = projCoords * 0.5f + 0.5f;
+
+    // Pixels outside the lamp's shadow frustum receive no artificial shadow
+    if (projCoords.z > 1.0f || projCoords.x < 0.0f || projCoords.x > 1.0f || projCoords.y < 0.0f || projCoords.y > 1.0f) {
+        return 0.0f;
+    }
+
+    float currentDepth = projCoords.z;
+
+    // Small slope-based bias prevents "shadow acne" (striped self-shadowing from depth precision limits)
+    float bias = max(0.0020f * (1.0f - max(dot(normalEye, lightDirN), 0.0f)), 0.0003f);
+
+    // Percentage-Closer Filtering (PCF): average a 3x3 neighborhood of texels for softer shadow edges
+    float shadow = 0.0f;
+    vec2 texelSize = 1.0f / vec2(textureSize(shadowMap, 0));
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float closestDepth = texture(shadowMap, projCoords.xy + vec2(x, y) * texelSize).r;
+            shadow += (currentDepth - bias > closestDepth) ? 1.0f : 0.0f;
+        }
+    }
+    return shadow / 9.0f;
+}
+
 vec3 computePhongSpot(vec3 lightPosEye,
                       vec3 lightDirEye,
                       vec3 lightColor,
@@ -53,7 +87,8 @@ vec3 computePhongSpot(vec3 lightPosEye,
                       vec3 normalEye,
                       vec3 viewDirN,
                       vec3 albedo,
-                      float specMask)
+                      float specMask,
+                      float shadowFactor)
 {
     vec3 toLight = lightPosEye - fPosEye.xyz;
     float dist = length(toLight);
@@ -76,7 +111,7 @@ vec3 computePhongSpot(vec3 lightPosEye,
     vec3 diffuse = diff * lightColor * albedo;
     vec3 specular = (specularStrength * specMask) * spec * lightColor;
 
-    return (diffuse + specular) * spotIntensity * attenuation;
+    return (1.0f - shadowFactor) * (diffuse + specular) * spotIntensity * attenuation;
 }
 
 vec3 computePointLight(vec3 lightPosEye,
@@ -90,7 +125,6 @@ vec3 computePointLight(vec3 lightPosEye,
     float dist = length(toLight);
     vec3 lightDirN = normalize(toLight);
 
-    // Fast quadratic falloff so this bulb glow only illuminates the lamp shade and immediate vicinity
     float attenuation = 1.0f / (1.0f + 0.7f * dist + 1.8f * dist * dist);
 
     float diff = max(dot(normalEye, lightDirN), 0.0f);
@@ -140,13 +174,14 @@ void main()
     vec3 albedo = baseColor * texDiffuse;
     float specMask = (useSpecularTex == 1) ? texture(specularTexture, fTexCoords).r : 1.0f;
 
-    // Eye-space viewer sits at (0, 0, 0), so view direction is -fPosEye
     vec3 viewDirN = normalize(-fPosEye.xyz);
 
-    // Tiny ambient floor (0.002) keeps unlit areas virtually pitch black even after sRGB gamma encoding
+    // Tiny ambient floor keeps unlit areas virtually pitch black even after sRGB gamma encoding
     vec3 totalLight = 0.002f * albedo;
 
-    // 1. Main zenithal spotlight above the table
+    // 1. Main zenithal spotlight with PCF cast shadows
+    vec3 toSpot = normalize(spotLightPosEye - fPosEye.xyz);
+    float shadow = computeShadowPCF(normalEye, toSpot);
     totalLight += computePhongSpot(
         spotLightPosEye,
         spotLightDirEye,
@@ -158,7 +193,8 @@ void main()
         normalEye,
         viewDirN,
         albedo,
-        specMask
+        specMask,
+        shadow
     );
 
     // 2. Local point light inside the lamp fixture
@@ -196,7 +232,8 @@ void main()
             normalEye,
             viewDirN,
             albedo,
-            specMask
+            specMask,
+            0.0f
         );
     }
 

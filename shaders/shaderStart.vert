@@ -9,23 +9,30 @@ layout(location = 2) in vec2 vTexCoords; // (u, v) image coordinates saying wher
 out vec3 fNormal;
 out vec4 fPosEye;
 out vec2 fTexCoords;
+out vec4 fPosLightSpace; // Vertex position seen from the hanging zenithal lamp (for shadow testing)
 
 // Transformation matrices uploaded every frame from main.cpp
-uniform mat4 model;       // Places the object in the 3D world (position, rotation, scale)
-uniform mat4 view;        // Moves the world in front of the camera (eye position becomes 0,0,0)
-uniform mat4 projection;  // Applies perspective (farther objects appear smaller)
-uniform mat3 normalMatrix;// Inverse-transpose of (view * model) so normals stay perpendicular even after scaling
+uniform mat4 model;              // Places the object in the 3D world (position, rotation, scale)
+uniform mat4 view;               // Moves the world in front of the camera (eye position becomes 0,0,0)
+uniform mat4 projection;         // Applies perspective (farther objects appear smaller)
+uniform mat3 normalMatrix;       // Inverse-transpose of (view * model) so normals stay perpendicular even after scaling
+uniform mat4 lightSpaceTrMatrix; // Combines Light Projection * Light View
 
 void main()
 {
+    vec4 worldPos = model * vec4(vPosition, 1.0f);
+
     // Convert vertex position to eye/camera space: convenient because the viewer sits at (0,0,0)
-    fPosEye = view * model * vec4(vPosition, 1.0f);
+    fPosEye = view * worldPos;
 
     // Transform the surface normal into eye space so we can compare its angle against light rays
     fNormal = normalize(normalMatrix * vNormal);
 
     fTexCoords = vTexCoords;
 
-    // Final clip-space position on screen (always Projection * View * Model * Position)
+    // Project the same world point from the overhead lamp's perspective to check shadow depth later
+    fPosLightSpace = lightSpaceTrMatrix * worldPos;
+
+    // Final clip-space position on screen
     gl_Position = projection * fPosEye;
 }
