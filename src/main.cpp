@@ -208,6 +208,8 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
     lastMouseY = ypos;
 
     if (isInspecting) {
+        // En mode inspection (Resident Evil) : on fait tourner le cube autour des axes actuels de la camera (haut/droite de l'ecran)
+        // L'usage des quaternions evite le blocage d'axes ("gimbal lock") lors des rotations 3D libres
         float yawAngle = glm::radians(static_cast<float>(xOffset) * inspectRotSensitivity);
         float pitchAngle = glm::radians(static_cast<float>(-yOffset) * inspectRotSensitivity);
 
@@ -215,6 +217,7 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
         glm::quat dqPitch = glm::angleAxis(pitchAngle, myCamera.getRightDirection());
         inspectCubeQuat = glm::normalize(dqYaw * dqPitch * inspectCubeQuat);
     } else {
+        // En mode exploration : la souris tourne la tete du joueur
         myCamera.rotate(
             static_cast<float>(yOffset) * mouseSensitivity,
             static_cast<float>(xOffset) * mouseSensitivity
@@ -264,6 +267,7 @@ void processMovement() {
         }
     }
 
+    // Lissage exponentiel independant du framerate : rapide au debut puis freine en douceur a l'arrivee
     float interpFactor = 1.0f - std::exp(-10.0f * deltaTime);
 
     glm::vec3 targetPos;
@@ -271,14 +275,17 @@ void processMovement() {
     glm::quat targetQuat;
 
     if (isInspecting) {
+        // Cible = devant les yeux du joueur, a la distance choisie a la molette
         targetPos = myCamera.getPosition() + myCamera.getFrontDirection() * inspectDistance;
         targetQuat = inspectCubeQuat;
     } else {
+        // Cible = pose bien a plat sur le sous-main de la table
         float halfHeight = cubeScale * rubiksCube->getLocalHalfExtent();
         targetPos = glm::vec3(tableCubeXZ.x, sceneEnv->getSurfaceTopY() + halfHeight, tableCubeXZ.z);
         targetQuat = glm::angleAxis(glm::radians(tableCubeYaw), glm::vec3(0.0f, 1.0f, 0.0f));
     }
 
+    // mix = interpolation lineaire (position), slerp = interpolation spherique sur la sphere des rotations (quaternions)
     currentCubePos = glm::mix(currentCubePos, targetPos, interpFactor);
     currentCubeScale = glm::mix(currentCubeScale, targetScale, interpFactor);
     currentCubeQuat = glm::normalize(glm::slerp(currentCubeQuat, targetQuat, interpFactor));

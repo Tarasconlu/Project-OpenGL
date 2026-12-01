@@ -86,12 +86,16 @@ namespace gps {
     } // namespace
 
     RubiksCube::RubiksCube() {
+        // On charge une seule fois les textures (grain + carte de brillance) partagees par tous les autocollants
         stickerDiffuseTex = loadTexture2D("textures/sticker_diffuse.png", true, true);
         stickerSpecularTex = loadTexture2D("textures/sticker_specular.png", false, true);
 
+        // Un seul maillage de corps noir biseaute et un seul maillage d'autocollant sont envoyes au GPU :
+        // on les dessinera ensuite 27 fois (et jusqu'a 54 fois) avec des matrices Model differentes.
         buildChamferedCubeMesh(cubeletHalfSize, cubeletBevel);
         buildStickerMesh(0.385f, 0.016f, 0.024f);
 
+        // Construction logique de la grille 3x3x3 : x, y, z vont de -1 a +1
         cubelets.reserve(27);
         for (int x = -1; x <= 1; ++x) {
             for (int y = -1; y <= 1; ++y) {
@@ -99,6 +103,7 @@ namespace gps {
                     Cubelet c;
                     c.gridPos = glm::ivec3(x, y, z);
                     c.orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    // Un cubelet ne porte un autocollant que sur les faces tournees vers l'exterieur du grand cube
                     c.hasSticker = {
                         x ==  1,
                         x == -1,
@@ -256,16 +261,19 @@ namespace gps {
         shader.useShaderProgram();
 
         for (const auto& c : cubelets) {
+            // Matrice locale du cubelet = matrice du grand Rubik's Cube -> deplacee a sa case (x,y,z) -> orientee
             glm::vec3 localOffset = glm::vec3(c.gridPos) * cubeletSpacing;
             glm::mat4 cubeletModel = glm::translate(rootModel, localOffset) * glm::mat4_cast(c.orientation);
 
             glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(cubeletModel));
+            // Lors de la passe d'ombre (depthPass = true), seule la geometrie compte : on saute couleurs et normales
             if (!depthPass) {
+                // inverseTranspose corrige la matrice des normales si l'objet a subi un changement d'echelle (scale)
                 glm::mat3 normalMat = glm::mat3(glm::inverseTranspose(view * cubeletModel));
                 glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(normalMat));
                 glUniform1i(useDiffuseTexLoc, 0);
                 glUniform1i(useSpecularTexLoc, 0);
-                glUniform3f(baseColorLoc, 0.045f, 0.045f, 0.05f);
+                glUniform3f(baseColorLoc, 0.045f, 0.045f, 0.05f); // Plastique ABS noir satine
                 glUniform1f(specStrengthLoc, 0.28f);
                 glUniform1f(shininessLoc, 24.0f);
             }

@@ -11,6 +11,7 @@
 namespace gps {
 
     GLuint loadTexture2D(const std::string& path, bool isSRGB, bool clampToEdge) {
+        // Les images PNG ont l'origine en haut a gauche, alors qu'OpenGL place (0,0) en bas a gauche : on retourne verticalement
         stbi_set_flip_vertically_on_load(true);
         int width = 0, height = 0, channels = 0;
         unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
@@ -23,8 +24,11 @@ namespace gps {
         glGenTextures(1, &texId);
         glBindTexture(GL_TEXTURE_2D, texId);
 
+        // Diffuse = couleurs sRGB (converties en lineaire par le GPU), Specular = donnees brutes lineaires (GL_RGBA)
         GLenum internalFormat = isSRGB ? GL_SRGB_ALPHA : GL_RGBA;
         glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+
+        // Genere automatiquement des versions reduites de l'image (Mipmaps) pour eviter le scintillement de loin
         glGenerateMipmap(GL_TEXTURE_2D);
 
         GLint wrapMode = clampToEdge ? GL_CLAMP_TO_EDGE : GL_REPEAT;
@@ -34,7 +38,7 @@ namespace gps {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
         glBindTexture(GL_TEXTURE_2D, 0);
-        stbi_image_free(data);
+        stbi_image_free(data); // Libere la memoire RAM CPU (l'image est maintenant copiee sur la carte graphique)
         return texId;
     }
 
