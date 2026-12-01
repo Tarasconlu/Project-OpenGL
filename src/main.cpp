@@ -15,9 +15,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "Shader.hpp"
-#include "Model3D.hpp"
 #include "Camera.hpp"
 #include "RubiksCube.hpp"
+#include "SceneEnvironment.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,8 +46,8 @@ float lastFrameTime = 0.0f;
 
 // Camera positioned like a player standing in front of the table
 gps::Camera myCamera(
-    glm::vec3(0.0f, 1.25f, 2.5f),
-    glm::vec3(0.0f, 0.25f, 0.0f),
+    glm::vec3(0.0f, 1.15f, 2.25f),
+    glm::vec3(0.0f, 0.20f, 0.0f),
     glm::vec3(0.0f, 1.0f, 0.0f)
 );
 float cameraMoveSpeed = 2.6f;
@@ -64,24 +64,24 @@ bool pressedKeys[1024] = {false};
 // Rubik's Cube resting & Resident Evil-style inspection state
 glm::vec3 tableCubeXZ(0.0f, 0.0f, 0.0f);
 float tableCubeYaw = 28.0f;
-float cubeScale = 0.14f; // 0.14 * 1.482 * 2 ~= 0.415 units cube size on table
+float cubeScale = 0.135f;
 bool autoRotateCube = false;
 
 bool isInspecting = false;
-float inspectDistance = 1.45f; // Comfortable viewing distance in front of camera
-glm::vec3 currentCubePos(0.0f, 0.21f, 0.0f);
-float currentCubeScale = 0.14f;
+float inspectDistance = 1.45f;
+glm::vec3 currentCubePos(0.0f, 0.22f, 0.0f);
+float currentCubeScale = 0.135f;
 glm::quat currentCubeQuat = glm::angleAxis(glm::radians(28.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 glm::quat inspectCubeQuat = currentCubeQuat;
 
-// Zenithal spotlight above the table (world space)
-glm::vec3 zenithSpotPos(0.0f, 4.2f, 0.0f);
+// Zenithal hanging lamp directly above the desk mat
+glm::vec3 zenithSpotPos(0.0f, 2.35f, 0.0f);
 glm::vec3 zenithSpotDir(0.0f, -1.0f, 0.0f);
-glm::vec3 zenithSpotColor(1.0f, 0.96f, 0.88f);
+glm::vec3 zenithSpotColor(1.0f, 0.95f, 0.86f);
 
 // Scene objects & shader
 std::unique_ptr<gps::RubiksCube> rubiksCube;
-gps::Model3D tableSurface;
+std::unique_ptr<gps::SceneEnvironment> sceneEnv;
 gps::Shader mainShader;
 
 // Cached uniform locations
@@ -95,11 +95,13 @@ GLint spotDirLoc = -1;
 GLint spotColorLoc = -1;
 GLint spotCutOffLoc = -1;
 GLint spotOuterCutOffLoc = -1;
-GLint useTextureLoc = -1;
+GLint useDiffuseTexLoc = -1;
+GLint useSpecularTexLoc = -1;
 GLint baseColorLoc = -1;
 GLint specStrengthLoc = -1;
 GLint shininessLoc = -1;
 GLint flatShadingLoc = -1;
+GLint isEmissiveLoc = -1;
 
 void applyRenderMode(RenderMode mode) {
     currentRenderMode = mode;
@@ -117,7 +119,7 @@ void toggleInspectMode() {
         inspectDistance = 1.45f;
         std::cout << "[Inspection] Rubik's Cube pris en main (Souris = tourner, Molette = rapprocher/eloigner, Clic droit = reposer)\n";
     } else {
-        std::cout << "[Exploration] Rubik's Cube repose sur la table\n";
+        std::cout << "[Exploration] Rubik's Cube repose sur le tapis\n";
     }
 }
 
@@ -184,7 +186,6 @@ void mouseButtonCallback(GLFWwindow* /*window*/, int button, int action, int /*m
 
 void scrollCallback(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset) {
     if (isInspecting) {
-        // Move the held cube closer/farther without altering its real physical scale
         inspectDistance = std::clamp(inspectDistance - static_cast<float>(yoffset) * 0.10f, 0.90f, 2.10f);
     }
 }
@@ -202,12 +203,11 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
     }
 
     double xOffset = xpos - lastMouseX;
-    double yOffset = lastMouseY - ypos; // reversed since screen y goes top-to-bottom
+    double yOffset = lastMouseY - ypos;
     lastMouseX = xpos;
     lastMouseY = ypos;
 
     if (isInspecting) {
-        // Rotate inspected object in camera-aligned world axes
         float yawAngle = glm::radians(static_cast<float>(xOffset) * inspectRotSensitivity);
         float pitchAngle = glm::radians(static_cast<float>(-yOffset) * inspectRotSensitivity);
 
@@ -244,21 +244,20 @@ void processMovement() {
         myCamera.move(gps::MOVE_DOWN, step);
     }
 
-    // Keep camera above the table plane
+    // Keep camera above floor level (full table/cube collision comes in Phase 4)
     glm::vec3 camPos = myCamera.getPosition();
-    if (camPos.y < 0.35f) {
-        camPos.y = 0.35f;
+    if (camPos.y < -0.95f) {
+        camPos.y = -0.95f;
         myCamera.setPosition(camPos);
     }
 
-    // Direct keyboard transforms when resting on table
     if (!isInspecting) {
         if (pressedKeys[GLFW_KEY_J]) tableCubeYaw -= 90.0f * deltaTime;
         if (pressedKeys[GLFW_KEY_L]) tableCubeYaw += 90.0f * deltaTime;
         if (pressedKeys[GLFW_KEY_I]) tableCubeXZ.z -= 1.2f * deltaTime;
         if (pressedKeys[GLFW_KEY_K]) tableCubeXZ.z += 1.2f * deltaTime;
         if (pressedKeys[GLFW_KEY_U]) cubeScale = std::max(0.08f, cubeScale - 0.15f * deltaTime);
-        if (pressedKeys[GLFW_KEY_O]) cubeScale = std::min(0.32f, cubeScale + 0.15f * deltaTime);
+        if (pressedKeys[GLFW_KEY_O]) cubeScale = std::min(0.28f, cubeScale + 0.15f * deltaTime);
 
         if (autoRotateCube) {
             tableCubeYaw += 35.0f * deltaTime;
@@ -276,7 +275,7 @@ void processMovement() {
         targetQuat = inspectCubeQuat;
     } else {
         float halfHeight = cubeScale * rubiksCube->getLocalHalfExtent();
-        targetPos = glm::vec3(tableCubeXZ.x, halfHeight, tableCubeXZ.z);
+        targetPos = glm::vec3(tableCubeXZ.x, sceneEnv->getSurfaceTopY() + halfHeight, tableCubeXZ.z);
         targetQuat = glm::angleAxis(glm::radians(tableCubeYaw), glm::vec3(0.0f, 1.0f, 0.0f));
     }
 
@@ -304,7 +303,7 @@ bool initOpenGLWindow() {
     glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 2 (Jalon 2.1)", nullptr, nullptr);
+    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 2 (Jalon 2.2)", nullptr, nullptr);
     if (!glWindow) {
         std::cerr << "ERROR: could not open window with GLFW3\n";
         glfwTerminate();
@@ -324,7 +323,6 @@ bool initOpenGLWindow() {
 #if !defined(__APPLE__)
     glewExperimental = GL_TRUE;
     GLenum glewErr = glewInit();
-    // Under pure Wayland (EGL without X11), GLEW reports GLEW_ERROR_NO_GLX_DISPLAY (4) after loading GL functions
     if (glewErr != GLEW_OK && glewErr != GLEW_ERROR_NO_GLX_DISPLAY) {
         std::cerr << "ERROR: could not initialize GLEW: "
                   << glewGetErrorString(glewErr) << "\n";
@@ -340,7 +338,7 @@ bool initOpenGLWindow() {
 }
 
 void initOpenGLState() {
-    glClearColor(0.015f, 0.015f, 0.02f, 1.0f);
+    glClearColor(0.012f, 0.012f, 0.018f, 1.0f);
     glViewport(0, 0, retinaWidth, retinaHeight);
 
     glEnable(GL_DEPTH_TEST);
@@ -352,9 +350,13 @@ void initOpenGLState() {
 }
 
 void initObjects() {
+    sceneEnv = std::make_unique<gps::SceneEnvironment>(zenithSpotPos);
     rubiksCube = std::make_unique<gps::RubiksCube>();
-    currentCubePos = glm::vec3(tableCubeXZ.x, cubeScale * rubiksCube->getLocalHalfExtent(), tableCubeXZ.z);
-    tableSurface.LoadModel("objects/ground/ground.obj");
+    currentCubePos = glm::vec3(
+        tableCubeXZ.x,
+        sceneEnv->getSurfaceTopY() + cubeScale * rubiksCube->getLocalHalfExtent(),
+        tableCubeXZ.z
+    );
 }
 
 void initShaders() {
@@ -375,11 +377,13 @@ void initUniforms() {
     spotCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "spotCutOff");
     spotOuterCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "spotOuterCutOff");
 
-    useTextureLoc = glGetUniformLocation(mainShader.shaderProgram, "useTexture");
+    useDiffuseTexLoc = glGetUniformLocation(mainShader.shaderProgram, "useDiffuseTex");
+    useSpecularTexLoc = glGetUniformLocation(mainShader.shaderProgram, "useSpecularTex");
     baseColorLoc = glGetUniformLocation(mainShader.shaderProgram, "baseColor");
     specStrengthLoc = glGetUniformLocation(mainShader.shaderProgram, "specularStrength");
     shininessLoc = glGetUniformLocation(mainShader.shaderProgram, "shininess");
     flatShadingLoc = glGetUniformLocation(mainShader.shaderProgram, "flatShading");
+    isEmissiveLoc = glGetUniformLocation(mainShader.shaderProgram, "isEmissive");
 
     projection = glm::perspective(
         glm::radians(45.0f),
@@ -391,7 +395,7 @@ void initUniforms() {
 
     glUniform3fv(spotColorLoc, 1, glm::value_ptr(zenithSpotColor));
     glUniform1f(spotCutOffLoc, glm::cos(glm::radians(26.0f)));
-    glUniform1f(spotOuterCutOffLoc, glm::cos(glm::radians(42.0f)));
+    glUniform1f(spotOuterCutOffLoc, glm::cos(glm::radians(45.0f)));
 }
 
 void renderScene() {
@@ -402,7 +406,6 @@ void renderScene() {
     glm::mat4 view = myCamera.getViewMatrix();
     glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
 
-    // Transform zenithal spotlight into eye space
     glm::vec3 spotPosEye = glm::vec3(view * glm::vec4(zenithSpotPos, 1.0f));
     glm::vec3 spotDirEye = glm::normalize(glm::mat3(view) * zenithSpotDir);
     glUniform3fv(spotPosLoc, 1, glm::value_ptr(spotPosEye));
@@ -410,22 +413,27 @@ void renderScene() {
 
     glUniform1i(flatShadingLoc, currentRenderMode == RENDER_FLAT ? 1 : 0);
 
-    // 1. Draw table surface
-    glm::mat4 tableModel = glm::scale(glm::mat4(1.0f), glm::vec3(0.45f, 1.0f, 0.45f));
-    glm::mat3 tableNormalMat = glm::mat3(glm::inverseTranspose(view * tableModel));
-    glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(tableModel));
-    glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(tableNormalMat));
-    glUniform1i(useTextureLoc, 1);
-    glUniform3f(baseColorLoc, 0.35f, 0.22f, 0.12f);
-    glUniform1f(specStrengthLoc, 0.18f);
-    glUniform1f(shininessLoc, 16.0f);
-    tableSurface.Draw(mainShader);
+    // 1. Wooden table, stitched desk mat, dark floor, and hanging zenithal lamp
+    sceneEnv->Draw(
+        mainShader,
+        view,
+        modelLoc,
+        normalMatrixLoc,
+        baseColorLoc,
+        useDiffuseTexLoc,
+        useSpecularTexLoc,
+        specStrengthLoc,
+        shininessLoc,
+        isEmissiveLoc,
+        false
+    );
 
-    // 2. Draw procedural 3x3x3 Rubik's Cube (already centered at local origin)
+    // 2. Procedural 3x3x3 Rubik's Cube with textured vinyl stickers
     glm::mat4 cubeRootModel = glm::translate(glm::mat4(1.0f), currentCubePos);
     cubeRootModel *= glm::mat4_cast(currentCubeQuat);
     cubeRootModel = glm::scale(cubeRootModel, glm::vec3(currentCubeScale));
 
+    glUniform1i(isEmissiveLoc, 0);
     rubiksCube->Draw(
         mainShader,
         cubeRootModel,
@@ -433,7 +441,8 @@ void renderScene() {
         modelLoc,
         normalMatrixLoc,
         baseColorLoc,
-        useTextureLoc,
+        useDiffuseTexLoc,
+        useSpecularTexLoc,
         specStrengthLoc,
         shininessLoc,
         false
@@ -442,6 +451,7 @@ void renderScene() {
 
 void cleanup() {
     rubiksCube.reset();
+    sceneEnv.reset();
     glfwDestroyWindow(glWindow);
     glfwTerminate();
 }
@@ -456,7 +466,7 @@ int main() {
     initShaders();
     initUniforms();
 
-    std::cout << "\n=== Controles Phase 2 (Jalon 2.1) ===\n"
+    std::cout << "\n=== Controles Phase 2 (Jalon 2.2) ===\n"
               << "ZQSD / WASD   : Deplacer la camera\n"
               << "Souris        : Regarder autour (en mode normal)\n"
               << "Clic droit    : Prendre/Reposer le Rubik's Cube\n"

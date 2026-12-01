@@ -13,9 +13,6 @@
 
 namespace gps {
 
-    // Face indices matching standard Rubik's Cube orientation:
-    // +X = Right (Red), -X = Left (Orange), +Y = Up (White),
-    // -Y = Down (Yellow), +Z = Front (Green), -Z = Back (Blue)
     enum CubeFace {
         FACE_RIGHT = 0,
         FACE_LEFT = 1,
@@ -27,27 +24,27 @@ namespace gps {
 
     struct Cubelet {
         glm::ivec3 gridPos;       // Logical grid coordinate in {-1, 0, 1}^3
-        glm::quat orientation;    // Local orientation (used later in Phase 4 for slice animations)
+        glm::quat orientation;    // Local orientation (used in Phase 4 for slice animations)
         std::array<bool, 6> hasSticker;
     };
 
     class RubiksCube {
     public:
         RubiksCube();
+        ~RubiksCube();
 
-        // Draw all 27 cubelets and their exterior colored stickers
         void Draw(gps::Shader& shader,
                   const glm::mat4& rootModel,
                   const glm::mat4& view,
                   GLint modelLoc,
                   GLint normalMatrixLoc,
                   GLint baseColorLoc,
-                  GLint useTextureLoc,
+                  GLint useDiffuseTexLoc,
+                  GLint useSpecularTexLoc,
                   GLint specStrengthLoc,
                   GLint shininessLoc,
                   bool depthPass = false) const;
 
-        // Half-extent of the full 3x3x3 cube in local coordinates (used for table placement & collisions)
         float getLocalHalfExtent() const;
 
     private:
@@ -57,6 +54,8 @@ namespace gps {
         std::unique_ptr<gps::Mesh> bodyMesh;
         std::unique_ptr<gps::Mesh> stickerMesh;
         std::vector<Cubelet> cubelets;
+        GLuint stickerDiffuseTex = 0;
+        GLuint stickerSpecularTex = 0;
 
         static constexpr float cubeletSpacing = 1.0f;
         static constexpr float cubeletHalfSize = 0.482f;

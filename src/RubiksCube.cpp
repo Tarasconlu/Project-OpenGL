@@ -1,4 +1,5 @@
 #include "RubiksCube.hpp"
+#include "SceneEnvironment.hpp"
 
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -14,15 +15,14 @@ namespace gps {
         };
 
         const std::array<FaceFrame, 6> kFaceFrames = {{
-            {glm::vec3( 1.0f,  0.0f,  0.0f), glm::vec3( 0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f,  0.0f)}, // +X Right
-            {glm::vec3(-1.0f,  0.0f,  0.0f), glm::vec3( 0.0f, 0.0f,  1.0f), glm::vec3(0.0f, 1.0f,  0.0f)}, // -X Left
-            {glm::vec3( 0.0f,  1.0f,  0.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, // +Y Up
-            {glm::vec3( 0.0f, -1.0f,  0.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 0.0f,  1.0f)}, // -Y Down
-            {glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 1.0f,  0.0f)}, // +Z Front
-            {glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(-1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 1.0f,  0.0f)}  // -Z Back
+            {glm::vec3( 1.0f,  0.0f,  0.0f), glm::vec3( 0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f,  0.0f)},
+            {glm::vec3(-1.0f,  0.0f,  0.0f), glm::vec3( 0.0f, 0.0f,  1.0f), glm::vec3(0.0f, 1.0f,  0.0f)},
+            {glm::vec3( 0.0f,  1.0f,  0.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 0.0f, -1.0f)},
+            {glm::vec3( 0.0f, -1.0f,  0.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 0.0f,  1.0f)},
+            {glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3( 1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 1.0f,  0.0f)},
+            {glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(-1.0f, 0.0f,  0.0f), glm::vec3(0.0f, 1.0f,  0.0f)}
         }};
 
-        // Standard Western Rubik's Cube sticker palette (sRGB-balanced linear-friendly values)
         const std::array<glm::vec3, 6> kFaceColors = {{
             glm::vec3(0.78f, 0.05f, 0.05f), // +X Red
             glm::vec3(0.92f, 0.28f, 0.02f), // -X Orange
@@ -32,7 +32,6 @@ namespace gps {
             glm::vec3(0.04f, 0.16f, 0.75f)  // -Z Blue
         }};
 
-        // Local rotation aligning +Z sticker onto each cube face
         glm::mat4 stickerFaceTransform(int faceIndex, float surfaceOffset) {
             glm::mat4 m(1.0f);
             switch (faceIndex) {
@@ -87,6 +86,9 @@ namespace gps {
     } // namespace
 
     RubiksCube::RubiksCube() {
+        stickerDiffuseTex = loadTexture2D("textures/sticker_diffuse.png", true, true);
+        stickerSpecularTex = loadTexture2D("textures/sticker_specular.png", false, true);
+
         buildChamferedCubeMesh(cubeletHalfSize, cubeletBevel);
         buildStickerMesh(0.385f, 0.016f, 0.024f);
 
@@ -98,17 +100,22 @@ namespace gps {
                     c.gridPos = glm::ivec3(x, y, z);
                     c.orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                     c.hasSticker = {
-                        x ==  1, // +X Right
-                        x == -1, // -X Left
-                        y ==  1, // +Y Up
-                        y == -1, // -Y Down
-                        z ==  1, // +Z Front
-                        z == -1  // -Z Back
+                        x ==  1,
+                        x == -1,
+                        y ==  1,
+                        y == -1,
+                        z ==  1,
+                        z == -1
                     };
                     cubelets.push_back(c);
                 }
             }
         }
+    }
+
+    RubiksCube::~RubiksCube() {
+        if (stickerDiffuseTex != 0) glDeleteTextures(1, &stickerDiffuseTex);
+        if (stickerSpecularTex != 0) glDeleteTextures(1, &stickerSpecularTex);
     }
 
     float RubiksCube::getLocalHalfExtent() const {
@@ -122,7 +129,6 @@ namespace gps {
         float s = halfSize - bevel;
         float h = halfSize;
 
-        // 1. Six flat main faces
         for (const auto& f : kFaceFrames) {
             glm::vec3 p0 = f.normal * h - f.right * s - f.up * s;
             glm::vec3 p1 = f.normal * h + f.right * s - f.up * s;
@@ -136,13 +142,12 @@ namespace gps {
                        glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f));
         }
 
-        // 2. Twelve beveled edge strips between orthogonal faces
         for (int i = 0; i < 6; ++i) {
             for (int j = i + 1; j < 6; ++j) {
                 const glm::vec3& nA = kFaceFrames[i].normal;
                 const glm::vec3& nB = kFaceFrames[j].normal;
                 if (glm::dot(nA, nB) != 0.0f) {
-                    continue; // opposite faces do not share an edge
+                    continue;
                 }
 
                 glm::vec3 tangent = glm::cross(nA, nB);
@@ -152,7 +157,6 @@ namespace gps {
                 glm::vec3 b1 = nB * h + nA * s + tangent * s;
 
                 glm::vec3 edgeNormal = glm::normalize(nA + nB);
-                // Winding (b0, b1, a1, a0) produces outward normal along (nA + nB)
                 appendQuad(vertices, indices,
                            b0, b1, a1, a0,
                            edgeNormal, edgeNormal, edgeNormal, edgeNormal,
@@ -161,7 +165,6 @@ namespace gps {
             }
         }
 
-        // 3. Eight triangular beveled corners
         for (int sx : {-1, 1}) {
             for (int sy : {-1, 1}) {
                 for (int sz : {-1, 1}) {
@@ -200,23 +203,21 @@ namespace gps {
         float inner = halfWidth - bevel;
         glm::vec3 nFront(0.0f, 0.0f, 1.0f);
 
-        // Raised front face of the vinyl sticker
         appendQuad(vertices, indices,
                    glm::vec3(-inner, -inner, thickness),
                    glm::vec3( inner, -inner, thickness),
                    glm::vec3( inner,  inner, thickness),
                    glm::vec3(-inner,  inner, thickness),
                    nFront, nFront, nFront, nFront,
-                   glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f),
-                   glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f));
+                   glm::vec2(0.08f, 0.08f), glm::vec2(0.92f, 0.08f),
+                   glm::vec2(0.92f, 0.92f), glm::vec2(0.08f, 0.92f));
 
-        // Four beveled side skirts descending onto the cubelet surface (z = 0)
-        struct EdgeDir { glm::vec2 a; glm::vec2 b; glm::vec3 n; };
+        struct EdgeDir { glm::vec2 a; glm::vec2 b; glm::vec3 n; glm::vec2 uva; glm::vec2 uvb; glm::vec2 uvc; glm::vec2 uvd; };
         const std::array<EdgeDir, 4> edges = {{
-            {glm::vec2(-1.0f, -1.0f), glm::vec2( 1.0f, -1.0f), glm::normalize(glm::vec3( 0.0f, -1.0f, 0.8f))},
-            {glm::vec2( 1.0f, -1.0f), glm::vec2( 1.0f,  1.0f), glm::normalize(glm::vec3( 1.0f,  0.0f, 0.8f))},
-            {glm::vec2( 1.0f,  1.0f), glm::vec2(-1.0f,  1.0f), glm::normalize(glm::vec3( 0.0f,  1.0f, 0.8f))},
-            {glm::vec2(-1.0f,  1.0f), glm::vec2(-1.0f, -1.0f), glm::normalize(glm::vec3(-1.0f,  0.0f, 0.8f))}
+            {{-1.0f, -1.0f}, { 1.0f, -1.0f}, glm::normalize(glm::vec3( 0.0f, -1.0f, 0.8f)), {0.0f, 0.0f}, {1.0f, 0.0f}, {0.92f, 0.08f}, {0.08f, 0.08f}},
+            {{ 1.0f, -1.0f}, { 1.0f,  1.0f}, glm::normalize(glm::vec3( 1.0f,  0.0f, 0.8f)), {1.0f, 0.0f}, {1.0f, 1.0f}, {0.92f, 0.92f}, {0.92f, 0.08f}},
+            {{ 1.0f,  1.0f}, {-1.0f,  1.0f}, glm::normalize(glm::vec3( 0.0f,  1.0f, 0.8f)), {1.0f, 1.0f}, {0.0f, 1.0f}, {0.08f, 0.92f}, {0.92f, 0.92f}},
+            {{-1.0f,  1.0f}, {-1.0f, -1.0f}, glm::normalize(glm::vec3(-1.0f,  0.0f, 0.8f)), {0.0f, 1.0f}, {0.0f, 0.0f}, {0.08f, 0.08f}, {0.08f, 0.92f}}
         }};
 
         for (const auto& e : edges) {
@@ -228,11 +229,17 @@ namespace gps {
             appendQuad(vertices, indices,
                        p0, p1, p2, p3,
                        e.n, e.n, e.n, e.n,
-                       glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f),
-                       glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f));
+                       e.uva, e.uvb, e.uvc, e.uvd);
         }
 
-        stickerMesh = std::make_unique<gps::Mesh>(vertices, indices, std::vector<Texture>{});
+        std::vector<Texture> stickerTextures;
+        if (stickerDiffuseTex != 0) {
+            stickerTextures.push_back({stickerDiffuseTex, "diffuseTexture", "textures/sticker_diffuse.png"});
+        }
+        if (stickerSpecularTex != 0) {
+            stickerTextures.push_back({stickerSpecularTex, "specularTexture", "textures/sticker_specular.png"});
+        }
+        stickerMesh = std::make_unique<gps::Mesh>(vertices, indices, stickerTextures);
     }
 
     void RubiksCube::Draw(gps::Shader& shader,
@@ -241,7 +248,8 @@ namespace gps {
                           GLint modelLoc,
                           GLint normalMatrixLoc,
                           GLint baseColorLoc,
-                          GLint useTextureLoc,
+                          GLint useDiffuseTexLoc,
+                          GLint useSpecularTexLoc,
                           GLint specStrengthLoc,
                           GLint shininessLoc,
                           bool depthPass) const {
@@ -255,15 +263,14 @@ namespace gps {
             if (!depthPass) {
                 glm::mat3 normalMat = glm::mat3(glm::inverseTranspose(view * cubeletModel));
                 glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(normalMat));
-                glUniform1i(useTextureLoc, 0);
-                // Dark satin ABS plastic body
+                glUniform1i(useDiffuseTexLoc, 0);
+                glUniform1i(useSpecularTexLoc, 0);
                 glUniform3f(baseColorLoc, 0.045f, 0.045f, 0.05f);
                 glUniform1f(specStrengthLoc, 0.28f);
                 glUniform1f(shininessLoc, 24.0f);
             }
             bodyMesh->Draw(shader);
 
-            // Draw exterior stickers for this cubelet
             for (int f = 0; f < 6; ++f) {
                 if (!c.hasSticker[f]) {
                     continue;
@@ -273,9 +280,10 @@ namespace gps {
                 if (!depthPass) {
                     glm::mat3 stickerNormalMat = glm::mat3(glm::inverseTranspose(view * stickerModel));
                     glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(stickerNormalMat));
+                    glUniform1i(useDiffuseTexLoc, stickerDiffuseTex != 0 ? 1 : 0);
+                    glUniform1i(useSpecularTexLoc, stickerSpecularTex != 0 ? 1 : 0);
                     glUniform3fv(baseColorLoc, 1, glm::value_ptr(kFaceColors[f]));
-                    // Glossy vinyl sticker surface
-                    glUniform1f(specStrengthLoc, 0.65f);
+                    glUniform1f(specStrengthLoc, 0.72f);
                     glUniform1f(shininessLoc, 64.0f);
                 }
                 stickerMesh->Draw(shader);
