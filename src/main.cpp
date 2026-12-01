@@ -46,7 +46,7 @@ float lastFrameTime = 0.0f;
 
 // Camera positioned like a player standing in front of the table
 gps::Camera myCamera(
-    glm::vec3(0.0f, 1.15f, 2.25f),
+    glm::vec3(0.0f, 1.15f, 2.15f),
     glm::vec3(0.0f, 0.20f, 0.0f),
     glm::vec3(0.0f, 1.0f, 0.0f)
 );
@@ -74,10 +74,27 @@ float currentCubeScale = 0.135f;
 glm::quat currentCubeQuat = glm::angleAxis(glm::radians(28.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 glm::quat inspectCubeQuat = currentCubeQuat;
 
-// Zenithal hanging lamp directly above the desk mat
+// Multi-light setup (rubric 3.2 + 3.7):
+// 1. Zenithal spotlight hanging above the desk mat (tight cone keeps surroundings in black shadow)
 glm::vec3 zenithSpotPos(0.0f, 2.35f, 0.0f);
 glm::vec3 zenithSpotDir(0.0f, -1.0f, 0.0f);
-glm::vec3 zenithSpotColor(1.0f, 0.95f, 0.86f);
+glm::vec3 zenithSpotColor(1.0f, 0.94f, 0.84f);
+
+// 2. Local point light just beneath the bulb to illuminate the inner shade
+glm::vec3 bulbPointPos(0.0f, 2.30f, 0.0f);
+glm::vec3 bulbPointColor(1.0f, 0.88f, 0.65f);
+
+// 3. Global directional light (very dim cool moonlight fill, toggleable with G)
+glm::vec3 dirLightDir(0.4f, 1.0f, 0.3f);
+glm::vec3 dirLightColor(0.06f, 0.07f, 0.10f);
+bool dirLightEnabled = false; // Off by default so the room stays pitch black around the table
+
+// 4. Optional player flashlight (toggleable with F)
+bool flashlightEnabled = false;
+
+// Black distance fog (toggleable with B) to deepen the darkness around the room
+bool fogEnabled = true;
+float fogDensity = 0.16f;
 
 // Scene objects & shader
 std::unique_ptr<gps::RubiksCube> rubiksCube;
@@ -90,11 +107,27 @@ GLint modelLoc = -1;
 GLint viewLoc = -1;
 GLint projectionLoc = -1;
 GLint normalMatrixLoc = -1;
+
 GLint spotPosLoc = -1;
 GLint spotDirLoc = -1;
 GLint spotColorLoc = -1;
 GLint spotCutOffLoc = -1;
 GLint spotOuterCutOffLoc = -1;
+
+GLint pointPosLoc = -1;
+GLint pointColorLoc = -1;
+
+GLint dirLightDirLoc = -1;
+GLint dirLightColorLoc = -1;
+GLint dirLightEnabledLoc = -1;
+
+GLint flashlightEnabledLoc = -1;
+GLint flashCutOffLoc = -1;
+GLint flashOuterCutOffLoc = -1;
+
+GLint fogEnabledLoc = -1;
+GLint fogDensityLoc = -1;
+
 GLint useDiffuseTexLoc = -1;
 GLint useSpecularTexLoc = -1;
 GLint baseColorLoc = -1;
@@ -117,7 +150,7 @@ void toggleInspectMode() {
     if (isInspecting) {
         inspectCubeQuat = currentCubeQuat;
         inspectDistance = 1.45f;
-        std::cout << "[Inspection] Rubik's Cube pris en main (Souris = tourner, Molette = rapprocher/eloigner, Clic droit = reposer)\n";
+        std::cout << "[Inspection] Rubik's Cube pris en main (Souris = tourner, Molette = distance, Clic droit = reposer)\n";
     } else {
         std::cout << "[Exploration] Rubik's Cube repose sur le tapis\n";
     }
@@ -157,6 +190,18 @@ void keyboardCallback(GLFWwindow* window, int key, int /*scancode*/, int action,
         if (key == GLFW_KEY_3) applyRenderMode(RENDER_FLAT);
         if (key == GLFW_KEY_4) applyRenderMode(RENDER_SMOOTH);
         if (key == GLFW_KEY_P) autoRotateCube = !autoRotateCube;
+        if (key == GLFW_KEY_F) {
+            flashlightEnabled = !flashlightEnabled;
+            std::cout << "[Lumiere] Lampe torche : " << (flashlightEnabled ? "ON" : "OFF") << "\n";
+        }
+        if (key == GLFW_KEY_G) {
+            dirLightEnabled = !dirLightEnabled;
+            std::cout << "[Lumiere] Lueur ambiante globale : " << (dirLightEnabled ? "ON" : "OFF") << "\n";
+        }
+        if (key == GLFW_KEY_B) {
+            fogEnabled = !fogEnabled;
+            std::cout << "[Atmosphere] Brouillard noir : " << (fogEnabled ? "ON" : "OFF") << "\n";
+        }
 
         if (key == GLFW_KEY_TAB) {
             cursorCaptured = !cursorCaptured;
@@ -310,7 +355,7 @@ bool initOpenGLWindow() {
     glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 2 (Jalon 2.2)", nullptr, nullptr);
+    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 3 (Jalon 3.1)", nullptr, nullptr);
     if (!glWindow) {
         std::cerr << "ERROR: could not open window with GLFW3\n";
         glfwTerminate();
@@ -345,7 +390,8 @@ bool initOpenGLWindow() {
 }
 
 void initOpenGLState() {
-    glClearColor(0.012f, 0.012f, 0.018f, 1.0f);
+    // Pure black clear color (0.0 stays true black even with GL_FRAMEBUFFER_SRGB gamma encoding)
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glViewport(0, 0, retinaWidth, retinaHeight);
 
     glEnable(GL_DEPTH_TEST);
@@ -384,6 +430,20 @@ void initUniforms() {
     spotCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "spotCutOff");
     spotOuterCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "spotOuterCutOff");
 
+    pointPosLoc = glGetUniformLocation(mainShader.shaderProgram, "pointLightPosEye");
+    pointColorLoc = glGetUniformLocation(mainShader.shaderProgram, "pointLightColor");
+
+    dirLightDirLoc = glGetUniformLocation(mainShader.shaderProgram, "dirLightDirEye");
+    dirLightColorLoc = glGetUniformLocation(mainShader.shaderProgram, "dirLightColor");
+    dirLightEnabledLoc = glGetUniformLocation(mainShader.shaderProgram, "dirLightEnabled");
+
+    flashlightEnabledLoc = glGetUniformLocation(mainShader.shaderProgram, "flashlightEnabled");
+    flashCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "flashCutOff");
+    flashOuterCutOffLoc = glGetUniformLocation(mainShader.shaderProgram, "flashOuterCutOff");
+
+    fogEnabledLoc = glGetUniformLocation(mainShader.shaderProgram, "fogEnabled");
+    fogDensityLoc = glGetUniformLocation(mainShader.shaderProgram, "fogDensity");
+
     useDiffuseTexLoc = glGetUniformLocation(mainShader.shaderProgram, "useDiffuseTex");
     useSpecularTexLoc = glGetUniformLocation(mainShader.shaderProgram, "useSpecularTex");
     baseColorLoc = glGetUniformLocation(mainShader.shaderProgram, "baseColor");
@@ -400,9 +460,17 @@ void initUniforms() {
     );
     glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
 
+    // Tighter zenithal cone (16..29 deg) illuminates the Rubik's Cube and center of the table, leaving edges in darkness
     glUniform3fv(spotColorLoc, 1, glm::value_ptr(zenithSpotColor));
-    glUniform1f(spotCutOffLoc, glm::cos(glm::radians(26.0f)));
-    glUniform1f(spotOuterCutOffLoc, glm::cos(glm::radians(45.0f)));
+    glUniform1f(spotCutOffLoc, glm::cos(glm::radians(16.0f)));
+    glUniform1f(spotOuterCutOffLoc, glm::cos(glm::radians(29.0f)));
+
+    glUniform3fv(pointColorLoc, 1, glm::value_ptr(bulbPointColor));
+    glUniform3fv(dirLightColorLoc, 1, glm::value_ptr(dirLightColor));
+
+    glUniform1f(flashCutOffLoc, glm::cos(glm::radians(12.0f)));
+    glUniform1f(flashOuterCutOffLoc, glm::cos(glm::radians(22.0f)));
+    glUniform1f(fogDensityLoc, fogDensity);
 }
 
 void renderScene() {
@@ -413,11 +481,21 @@ void renderScene() {
     glm::mat4 view = myCamera.getViewMatrix();
     glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
 
+    // Transform world-space light positions and directions into eye space for the Fragment Shader
     glm::vec3 spotPosEye = glm::vec3(view * glm::vec4(zenithSpotPos, 1.0f));
     glm::vec3 spotDirEye = glm::normalize(glm::mat3(view) * zenithSpotDir);
     glUniform3fv(spotPosLoc, 1, glm::value_ptr(spotPosEye));
     glUniform3fv(spotDirLoc, 1, glm::value_ptr(spotDirEye));
 
+    glm::vec3 pointPosEye = glm::vec3(view * glm::vec4(bulbPointPos, 1.0f));
+    glUniform3fv(pointPosLoc, 1, glm::value_ptr(pointPosEye));
+
+    glm::vec3 dirLightDirEye = glm::normalize(glm::mat3(view) * dirLightDir);
+    glUniform3fv(dirLightDirLoc, 1, glm::value_ptr(dirLightDirEye));
+
+    glUniform1i(dirLightEnabledLoc, dirLightEnabled ? 1 : 0);
+    glUniform1i(flashlightEnabledLoc, flashlightEnabled ? 1 : 0);
+    glUniform1i(fogEnabledLoc, fogEnabled ? 1 : 0);
     glUniform1i(flatShadingLoc, currentRenderMode == RENDER_FLAT ? 1 : 0);
 
     // 1. Wooden table, stitched desk mat, dark floor, and hanging zenithal lamp
@@ -473,11 +551,12 @@ int main() {
     initShaders();
     initUniforms();
 
-    std::cout << "\n=== Controles Phase 2 (Jalon 2.2) ===\n"
+    std::cout << "\n=== Controles Phase 3 (Jalon 3.1) ===\n"
               << "ZQSD / WASD   : Deplacer la camera\n"
               << "Souris        : Regarder autour (en mode normal)\n"
               << "Clic droit    : Prendre/Reposer le Rubik's Cube\n"
               << "  -> En inspection : Souris = tourner le cube, Molette = rapprocher/eloigner\n"
+              << "F / G / B     : Lampe torche / Lueur globale / Brouillard noir\n"
               << "TAB           : Liberer / Recapturer le curseur\n"
               << "1/2/3/4       : Solid / Wireframe / Flat / Smooth\n"
               << "J/L, I/K, U/O : Tourner / Translater / Redimensionner (sur table)\n"
