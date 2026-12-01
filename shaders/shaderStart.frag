@@ -17,6 +17,8 @@ uniform float spotOuterCutOff;  // cos(outerAngle)
 uniform sampler2D diffuseTexture;
 uniform int useTexture;
 uniform vec3 baseColor;
+uniform float specularStrength;
+uniform float shininess;
 uniform int flatShading;
 
 void main()
@@ -52,11 +54,11 @@ void main()
     float diff = max(dot(normalEye, lightDirN), 0.0f);
     vec3 diffuse = diff * spotLightColor * albedo;
 
-    // Specular (Blinn-Phong / Phong)
+    // Specular (Phong)
     vec3 viewDirN = normalize(-fPosEye.xyz); // viewer is at origin in eye space
     vec3 reflectDir = reflect(-lightDirN, normalEye);
-    float spec = pow(max(dot(viewDirN, reflectDir), 0.0f), 32.0f);
-    vec3 specular = 0.35f * spec * spotLightColor;
+    float spec = pow(max(dot(viewDirN, reflectDir), 0.0f), max(shininess, 1.0f));
+    vec3 specular = specularStrength * spec * spotLightColor;
 
     vec3 color = ambient + (diffuse + specular) * spotIntensity * attenuation;
     fColor = vec4(min(color, 1.0f), 1.0f);

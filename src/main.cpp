@@ -17,10 +17,12 @@
 #include "Shader.hpp"
 #include "Model3D.hpp"
 #include "Camera.hpp"
+#include "RubiksCube.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <memory>
 
 // Window state
 int glWindowWidth = 1280;
@@ -45,7 +47,7 @@ float lastFrameTime = 0.0f;
 // Camera positioned like a player standing in front of the table
 gps::Camera myCamera(
     glm::vec3(0.0f, 1.25f, 2.5f),
-    glm::vec3(0.0f, 0.35f, 0.0f),
+    glm::vec3(0.0f, 0.25f, 0.0f),
     glm::vec3(0.0f, 1.0f, 0.0f)
 );
 float cameraMoveSpeed = 2.6f;
@@ -59,17 +61,17 @@ double lastMouseY = 360.0;
 // Input state
 bool pressedKeys[1024] = {false};
 
-// Cube resting state on the table & Resident Evil-style inspection state
+// Rubik's Cube resting & Resident Evil-style inspection state
 glm::vec3 tableCubeXZ(0.0f, 0.0f, 0.0f);
-float tableCubeYaw = 25.0f;
-float cubeScale = 0.35f;
+float tableCubeYaw = 28.0f;
+float cubeScale = 0.14f; // 0.14 * 1.482 * 2 ~= 0.415 units cube size on table
 bool autoRotateCube = false;
 
 bool isInspecting = false;
-float inspectDistance = 1.05f;
-glm::vec3 currentCubePos(0.0f, 0.35f, 0.0f);
-float currentCubeScale = 0.35f;
-glm::quat currentCubeQuat = glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+float inspectDistance = 1.45f; // Comfortable viewing distance in front of camera
+glm::vec3 currentCubePos(0.0f, 0.21f, 0.0f);
+float currentCubeScale = 0.14f;
+glm::quat currentCubeQuat = glm::angleAxis(glm::radians(28.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 glm::quat inspectCubeQuat = currentCubeQuat;
 
 // Zenithal spotlight above the table (world space)
@@ -78,7 +80,7 @@ glm::vec3 zenithSpotDir(0.0f, -1.0f, 0.0f);
 glm::vec3 zenithSpotColor(1.0f, 0.96f, 0.88f);
 
 // Scene objects & shader
-gps::Model3D testCube;
+std::unique_ptr<gps::RubiksCube> rubiksCube;
 gps::Model3D tableSurface;
 gps::Shader mainShader;
 
@@ -95,6 +97,8 @@ GLint spotCutOffLoc = -1;
 GLint spotOuterCutOffLoc = -1;
 GLint useTextureLoc = -1;
 GLint baseColorLoc = -1;
+GLint specStrengthLoc = -1;
+GLint shininessLoc = -1;
 GLint flatShadingLoc = -1;
 
 void applyRenderMode(RenderMode mode) {
@@ -109,12 +113,11 @@ void applyRenderMode(RenderMode mode) {
 void toggleInspectMode() {
     isInspecting = !isInspecting;
     if (isInspecting) {
-        // Start inspecting from the cube's current world orientation
         inspectCubeQuat = currentCubeQuat;
-        inspectDistance = 1.05f;
-        std::cout << "[Inspection] Objet pris en main (Souris = tourner, Molette = rapprocher/eloigner, Clic droit = reposer)\n";
+        inspectDistance = 1.45f;
+        std::cout << "[Inspection] Rubik's Cube pris en main (Souris = tourner, Molette = rapprocher/eloigner, Clic droit = reposer)\n";
     } else {
-        std::cout << "[Exploration] Objet repose sur la table\n";
+        std::cout << "[Exploration] Rubik's Cube repose sur la table\n";
     }
 }
 
@@ -182,7 +185,7 @@ void mouseButtonCallback(GLFWwindow* /*window*/, int button, int action, int /*m
 void scrollCallback(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset) {
     if (isInspecting) {
         // Move the held cube closer/farther without altering its real physical scale
-        inspectDistance = std::clamp(inspectDistance - static_cast<float>(yoffset) * 0.08f, 0.65f, 1.45f);
+        inspectDistance = std::clamp(inspectDistance - static_cast<float>(yoffset) * 0.10f, 0.90f, 2.10f);
     }
 }
 
@@ -204,7 +207,7 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
     lastMouseY = ypos;
 
     if (isInspecting) {
-        // Rotate inspected object in camera-aligned world axes (trackball-like Resident Evil feel)
+        // Rotate inspected object in camera-aligned world axes
         float yawAngle = glm::radians(static_cast<float>(xOffset) * inspectRotSensitivity);
         float pitchAngle = glm::radians(static_cast<float>(-yOffset) * inspectRotSensitivity);
 
@@ -222,7 +225,6 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
 void processMovement() {
     float step = cameraMoveSpeed * deltaTime;
 
-    // Allow walking around even while holding/inspecting, or freeze walk? Keeping ZQSD active feels very fluid!
     if (pressedKeys[GLFW_KEY_Z] || pressedKeys[GLFW_KEY_W] || pressedKeys[GLFW_KEY_UP]) {
         myCamera.move(gps::MOVE_FORWARD, step);
     }
@@ -255,28 +257,26 @@ void processMovement() {
         if (pressedKeys[GLFW_KEY_L]) tableCubeYaw += 90.0f * deltaTime;
         if (pressedKeys[GLFW_KEY_I]) tableCubeXZ.z -= 1.2f * deltaTime;
         if (pressedKeys[GLFW_KEY_K]) tableCubeXZ.z += 1.2f * deltaTime;
-        if (pressedKeys[GLFW_KEY_U]) cubeScale = std::max(0.15f, cubeScale - 0.5f * deltaTime);
-        if (pressedKeys[GLFW_KEY_O]) cubeScale = std::min(0.80f, cubeScale + 0.5f * deltaTime);
+        if (pressedKeys[GLFW_KEY_U]) cubeScale = std::max(0.08f, cubeScale - 0.15f * deltaTime);
+        if (pressedKeys[GLFW_KEY_O]) cubeScale = std::min(0.32f, cubeScale + 0.15f * deltaTime);
 
         if (autoRotateCube) {
             tableCubeYaw += 35.0f * deltaTime;
         }
     }
 
-    // Smooth exponential interpolation (frame-rate independent) between table and hand inspection
     float interpFactor = 1.0f - std::exp(-10.0f * deltaTime);
 
     glm::vec3 targetPos;
-    float targetScale;
+    float targetScale = cubeScale;
     glm::quat targetQuat;
 
     if (isInspecting) {
         targetPos = myCamera.getPosition() + myCamera.getFrontDirection() * inspectDistance;
-        targetScale = cubeScale;
         targetQuat = inspectCubeQuat;
     } else {
-        targetPos = glm::vec3(tableCubeXZ.x, cubeScale, tableCubeXZ.z);
-        targetScale = cubeScale;
+        float halfHeight = cubeScale * rubiksCube->getLocalHalfExtent();
+        targetPos = glm::vec3(tableCubeXZ.x, halfHeight, tableCubeXZ.z);
         targetQuat = glm::angleAxis(glm::radians(tableCubeYaw), glm::vec3(0.0f, 1.0f, 0.0f));
     }
 
@@ -304,7 +304,7 @@ bool initOpenGLWindow() {
     glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 1 (Jalon 1.2)", nullptr, nullptr);
+    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 2 (Jalon 2.1)", nullptr, nullptr);
     if (!glWindow) {
         std::cerr << "ERROR: could not open window with GLFW3\n";
         glfwTerminate();
@@ -340,7 +340,6 @@ bool initOpenGLWindow() {
 }
 
 void initOpenGLState() {
-    // Near-black background to keep surroundings in shadow
     glClearColor(0.015f, 0.015f, 0.02f, 1.0f);
     glViewport(0, 0, retinaWidth, retinaHeight);
 
@@ -353,7 +352,8 @@ void initOpenGLState() {
 }
 
 void initObjects() {
-    testCube.LoadModel("objects/cube/cube.obj");
+    rubiksCube = std::make_unique<gps::RubiksCube>();
+    currentCubePos = glm::vec3(tableCubeXZ.x, cubeScale * rubiksCube->getLocalHalfExtent(), tableCubeXZ.z);
     tableSurface.LoadModel("objects/ground/ground.obj");
 }
 
@@ -377,6 +377,8 @@ void initUniforms() {
 
     useTextureLoc = glGetUniformLocation(mainShader.shaderProgram, "useTexture");
     baseColorLoc = glGetUniformLocation(mainShader.shaderProgram, "baseColor");
+    specStrengthLoc = glGetUniformLocation(mainShader.shaderProgram, "specularStrength");
+    shininessLoc = glGetUniformLocation(mainShader.shaderProgram, "shininess");
     flatShadingLoc = glGetUniformLocation(mainShader.shaderProgram, "flatShading");
 
     projection = glm::perspective(
@@ -415,23 +417,31 @@ void renderScene() {
     glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(tableNormalMat));
     glUniform1i(useTextureLoc, 1);
     glUniform3f(baseColorLoc, 0.35f, 0.22f, 0.12f);
+    glUniform1f(specStrengthLoc, 0.18f);
+    glUniform1f(shininessLoc, 16.0f);
     tableSurface.Draw(mainShader);
 
-    // 2. Draw cube (cube.obj spans y in [0, 2], so shift y by -1 to rotate around its true center)
-    glm::mat4 cubeModel = glm::translate(glm::mat4(1.0f), currentCubePos);
-    cubeModel *= glm::mat4_cast(currentCubeQuat);
-    cubeModel = glm::scale(cubeModel, glm::vec3(currentCubeScale));
-    cubeModel = glm::translate(cubeModel, glm::vec3(0.0f, -1.0f, 0.0f));
+    // 2. Draw procedural 3x3x3 Rubik's Cube (already centered at local origin)
+    glm::mat4 cubeRootModel = glm::translate(glm::mat4(1.0f), currentCubePos);
+    cubeRootModel *= glm::mat4_cast(currentCubeQuat);
+    cubeRootModel = glm::scale(cubeRootModel, glm::vec3(currentCubeScale));
 
-    glm::mat3 cubeNormalMat = glm::mat3(glm::inverseTranspose(view * cubeModel));
-    glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(cubeModel));
-    glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(cubeNormalMat));
-    glUniform1i(useTextureLoc, 0);
-    glUniform3f(baseColorLoc, 0.85f, 0.25f, 0.15f);
-    testCube.Draw(mainShader);
+    rubiksCube->Draw(
+        mainShader,
+        cubeRootModel,
+        view,
+        modelLoc,
+        normalMatrixLoc,
+        baseColorLoc,
+        useTextureLoc,
+        specStrengthLoc,
+        shininessLoc,
+        false
+    );
 }
 
 void cleanup() {
+    rubiksCube.reset();
     glfwDestroyWindow(glWindow);
     glfwTerminate();
 }
@@ -446,11 +456,11 @@ int main() {
     initShaders();
     initUniforms();
 
-    std::cout << "\n=== Controles Jalon 1.2 ===\n"
+    std::cout << "\n=== Controles Phase 2 (Jalon 2.1) ===\n"
               << "ZQSD / WASD   : Deplacer la camera\n"
               << "Souris        : Regarder autour (en mode normal)\n"
-              << "Clic droit    : Prendre/Reposer le cube (Inspection Resident Evil)\n"
-              << "  -> En inspection : Souris = tourner le cube, Molette = zoom\n"
+              << "Clic droit    : Prendre/Reposer le Rubik's Cube\n"
+              << "  -> En inspection : Souris = tourner le cube, Molette = rapprocher/eloigner\n"
               << "TAB           : Liberer / Recapturer le curseur\n"
               << "1/2/3/4       : Solid / Wireframe / Flat / Smooth\n"
               << "J/L, I/K, U/O : Tourner / Translater / Redimensionner (sur table)\n"
