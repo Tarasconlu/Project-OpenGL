@@ -8,7 +8,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
+#include <deque>
 #include <memory>
+#include <random>
 #include <vector>
 
 namespace gps {
@@ -22,9 +24,16 @@ namespace gps {
         FACE_BACK = 5
     };
 
+    struct SliceMove {
+        CubeFace face;
+        bool clockwise;
+        float duration = 0.22f;
+        bool recordHistory = true;
+    };
+
     struct Cubelet {
         glm::ivec3 gridPos;       // Logical grid coordinate in {-1, 0, 1}^3
-        glm::quat orientation;    // Local orientation (used in Phase 4 for slice animations)
+        glm::quat orientation;    // Accumulated 90-degree local orientation after committed turns
         std::array<bool, 6> hasSticker;
     };
 
@@ -32,6 +41,12 @@ namespace gps {
     public:
         RubiksCube();
         ~RubiksCube();
+
+        void update(float deltaTime);
+        void queueMove(CubeFace face, bool clockwise = true);
+        void scramble(int moveCount = 20);
+        void solve();
+        bool isAnimating() const;
 
         void Draw(gps::Shader& shader,
                   const glm::mat4& rootModel,
@@ -50,12 +65,22 @@ namespace gps {
     private:
         void buildChamferedCubeMesh(float halfSize, float bevel);
         void buildStickerMesh(float halfWidth, float thickness, float bevel);
+        bool isCubeletInFace(const Cubelet& c, CubeFace face) const;
+        glm::vec3 getFaceAxis(CubeFace face) const;
+        void commitCurrentMove();
 
         std::unique_ptr<gps::Mesh> bodyMesh;
         std::unique_ptr<gps::Mesh> stickerMesh;
         std::vector<Cubelet> cubelets;
         GLuint stickerDiffuseTex = 0;
         GLuint stickerSpecularTex = 0;
+
+        std::deque<SliceMove> moveQueue;
+        std::vector<SliceMove> moveHistory;
+        bool animating = false;
+        SliceMove currentMove{FACE_UP, true, 0.22f, true};
+        float animProgress = 0.0f;
+        std::mt19937 rng;
 
         static constexpr float cubeletSpacing = 1.0f;
         static constexpr float cubeletHalfSize = 0.482f;

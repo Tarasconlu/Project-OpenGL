@@ -63,24 +63,24 @@ The goal of this project is the photorealistic presentation and real-time intera
 The scene recreates a dark, atmospheric room inspired by classic survival-horror inspection sequences (such as \textit{Resident Evil}). The surrounding room is plunged into pitch-black darkness, isolated by a single overhead hanging lamp casting a tight warm spotlight cone onto the center of a wooden table:
 \begin{itemize}
     \item \textbf{Main object -- 3$\times$3$\times$3 Rubik's Cube}: Procedurally modeled as 27 independent chamfered cubelets arranged in a $3\times 3\times 3$ grid with slight spacing gaps and 54 raised, beveled vinyl stickers on the exposed faces.
-    \item \textbf{Wooden table and stitched desk mat}: A four-legged wooden desk textured with procedural wood planks and varnish specular highlights, topped at its center by a dark stitched felt desk mat where the Rubik's Cube rests.
+    \item \textbf{Wooden table and stitched desk mat}: A four-legged wooden desk textured with wood planks and varnish specular highlights, topped at its center by a dark stitched felt desk mat where the Rubik's Cube rests.
     \item \textbf{Overhead zenithal lamp}: A conical brushed-metal shade suspended from a cable directly above the desk mat, housing a self-illuminated (emissive) bulb that visibly anchors the main spotlight source.
-    \item \textbf{Dark floor and atmospheric boundary}: A wide matte floor plane beneath the table legs combined with exponential black distance fog so that unlit regions naturally vanish into total darkness.
+    \item \textbf{Dark floor and atmospheric volume}: A wide matte floor plane beneath the table legs combined with exponential black distance fog, subtle horror color grading, and floating dust motes drifting inside the spotlight beam.
 \end{itemize}
 
 \subsection{Functionalities}
-At the current stage of development (Phases 1--3 completed), the application supports:
+The completed application supports the following interactive features:
 \begin{itemize}
     \item \textbf{Dual camera system}:
     \begin{itemize}
-        \item \textit{Human Observer mode (default)}: Fixed standing/seated position in front of the table; keyboard translation is locked and the mouse smoothly rotates the viewer's head around the scene.
-        \item \textit{Free Camera mode} (toggled with \texttt{C}): Unlocks full ZQSD / WASD / Arrow movement plus vertical flight (\texttt{Space} / \texttt{Left Shift}) to inspect the table from any angle.
+        \item \textit{Human Observer mode (default)}: Fixed standing position in front of the table; keyboard translation is locked and the mouse smoothly rotates the viewer's head around the scene.
+        \item \textit{Free Camera mode} (toggled with \texttt{C}): Unlocks full ZQSD / WASD / Arrow movement plus vertical flight (\texttt{Space} / \texttt{Left Shift}) with real-time Sphere-vs-AABB collision detection against the table, legs, lamp, floor, and Rubik's Cube.
     \end{itemize}
-    \item \textbf{Resident Evil-style Object Inspection} (Right-Click): Smoothly lifts the Rubik's Cube in front of the camera using frame-rate-independent exponential interpolation. Moving the mouse rotates the cube freely across $360^\circ$ around the camera axes using quaternions, the scroll wheel adjusts viewing distance without altering the object's physical scale, and a second right-click smoothly places the cube back flat onto the mat.
-    \item \textbf{Direct table transformations}: Keyboard translation (\texttt{I}/\texttt{K}), rotation (\texttt{J}/\texttt{L}), uniform scaling (\texttt{U}/\texttt{O}), and continuous auto-rotation toggle (\texttt{P}).
-    \item \textbf{Multi-light and atmosphere controls}: Overhead shadow-casting spotlight, local bulb point light, toggleable player flashlight (\texttt{F}), toggleable dim global directional fill (\texttt{G}), and toggleable black fog (\texttt{B}).
+    \item \textbf{Resident Evil-style Object Inspection} (Right-Click): Smoothly lifts the Rubik's Cube in front of the camera using frame-rate-independent exponential interpolation. Moving the mouse rotates the cube freely across $360^\circ$ around the camera axes using quaternions, the scroll wheel adjusts viewing distance without altering physical scale, and a second right-click smoothly places the cube back flat onto the mat.
+    \item \textbf{Independent Rubik's Cube Slice Animations}: Each of the six faces (\texttt{U}, \texttt{D}, \texttt{L}, \texttt{R}, \texttt{F}, \texttt{B}) rotates smoothly by $90^\circ$ with smoothstep easing (\texttt{5}--\texttt{0}, holding \texttt{Shift} for counter-clockwise turns), including a FIFO move queue, a 20-move random scramble (\texttt{R}), and automatic inverse-history solving (\texttt{V}). Slice turns remain active even while holding the cube in inspection mode.
+    \item \textbf{Direct table transformations}: Keyboard translation along the table (\texttt{I}/\texttt{K}), rotation (\texttt{J}/\texttt{L}), uniform scaling (\texttt{U}/\texttt{O}), and continuous auto-rotation toggle (\texttt{P}).
+    \item \textbf{Multi-light, dust particles, and atmosphere controls}: Overhead shadow-casting spotlight, local bulb point light, toggleable player flashlight (\texttt{F}), toggleable dim global directional fill (\texttt{G}), toggleable black fog (\texttt{B}), and toggleable floating dust motes (\texttt{T}).
     \item \textbf{Rendering modes and shadow debugging}: Instant switching between Solid (\texttt{1}), Wireframe (\texttt{2}), Flat/Polygonal (\texttt{3}), and Smooth (\texttt{4}) shading, plus a linearized Shadow Depth Map overlay (\texttt{M}).
-    \item \textbf{Planned in Phase 4} \textit{(upcoming)}: Independent animated slice rotations on the 6 faces of the Rubik's Cube, camera-vs-scene collision detection in Free Camera mode, and floating dust particles illuminated inside the spotlight cone.
 \end{itemize}
 
 \section{Implementation details}
@@ -91,31 +91,38 @@ At the current stage of development (Phases 1--3 completed), the application sup
 Several architectural options were evaluated during design:
 \begin{enumerate}
     \item \textbf{Rubik's Cube modeling -- Static \texttt{.obj} mesh vs.\ Procedural 27-cubelet hierarchy}: Importing a single exported \texttt{.obj} model is straightforward, but fuses all 27 sub-cubes into one rigid buffer, preventing independent slice animations. A procedural $3\times 3\times 3$ representation instantiating shared chamfered cubelet and sticker meshes allows independent per-cubelet transforms.
-    \item \textbf{Inspection rotation -- Euler angles vs.\ Quaternions}: Applying incremental pitch/yaw/roll Euler angles directly to an inspected object causes \textit{gimbal lock} and unintuitive axis coupling once the object is tilted. Composing incremental rotations as unit quaternions around the camera's live \textit{up} and \textit{right} basis vectors guarantees predictable trackball rotation from any orientation~\cite{shoemake1985,glm_docs}.
+    \item \textbf{Slice and inspection rotations -- Euler angles vs.\ Quaternions}: Applying incremental pitch/yaw/roll Euler angles directly to rotated cubelets or an inspected object causes \textit{gimbal lock} and axis coupling once tilted. Representing both inspection orientation and accumulated $90^\circ$ slice states as unit quaternions guarantees clean composition from any pose~\cite{shoemake1985,glm_docs}.
     \item \textbf{Flat vs.\ Smooth shading -- Duplicated non-indexed geometry vs.\ Screen-space derivatives}: Re-uploading separate non-indexed vertex buffers with per-face normals doubles geometry management. Computing geometric face normals on the fly in the fragment shader via \texttt{dFdx}/\texttt{dFdy} switches cleanly between Flat and Smooth shading on the exact same VAO/VBO~\cite{opengl_spec}.
     \item \textbf{Shadow Mapping -- Raw single-sample lookup vs.\ Perspective PCF}: A single depth sample produces jagged staircase shadow edges on the desk mat. Percentage-Closer Filtering (PCF) averages a $3\times 3$ texel neighborhood around the projected light-space coordinate~\cite{learnopengl_shadows,reeves1987}.
+    \item \textbf{Camera collision -- Triangle-level raycasting vs.\ Sphere-vs-AABB closest-point}: Testing every triangle of the chamfered cubelets and wooden table each frame adds unnecessary overhead. Approximating obstacles as Axis-Aligned Bounding Boxes (AABBs) and resolving overlaps against a camera bounding sphere produces smooth surface sliding in constant time~\cite{ericson2004}.
+    \item \textbf{Atmospheric light beam -- Volumetric raymarching vs.\ Illuminated point-sprite dust}: Full screen-space raymarching requires dozens of shadow-map samples per pixel. Streaming 420 lightweight point sprites (\texttt{GL\_POINTS}) whose visibility is modulated by the spotlight cone, flashlight, and shadow map evokes dusty volumetric light shafts at minimal GPU cost~\cite{opengl_spec,learnopengl_blending}.
 \end{enumerate}
 
 \subsubsection{The motivation of the chosen approach}
-We selected the \textbf{procedural 27-cubelet architecture} because it reuses a single chamfered body mesh and a single beveled sticker mesh in GPU memory while keeping every cubelet's logical grid coordinate and quaternion orientation ready for Phase 4 slice rotations. For inspection, **quaternion composition with spherical linear interpolation (\texttt{glm::slerp})** paired with exponential smoothing $1 - e^{-10 \Delta t}$ produces fluid, frame-rate-independent transitions without gimbal lock~\cite{shoemake1985}. For shadows, **perspective Shadow Mapping ($2048\times 2048$ depth FBO) with slope-scaled bias and $3\times 3$ PCF** matches the conical geometry of our zenithal spotlight while eliminating shadow acne and aliasing~\cite{learnopengl_shadows}.
+We selected the \textbf{procedural 27-cubelet architecture} because it reuses one chamfered body mesh and one beveled sticker mesh in GPU memory while keeping each cubelet's integer grid slot \texttt{gridPos} $\in \{-1,0,1\}^3$ and unit quaternion \texttt{orientation} decoupled. During a slice turn, the 9 matching cubelets orbit the cube origin by an eased angle $\theta \cdot (3t^2 - 2t^3)$; on completion, \texttt{gridPos} is snapped with \texttt{std::lround} and \texttt{orientation} is updated by quaternion multiplication~\cite{shoemake1985}. For inspection, quaternion composition with \texttt{glm::slerp} and exponential smoothing $1 - e^{-10\Delta t}$ gives fluid pick-up and put-down transitions.
+
+For shadows, \textbf{perspective Shadow Mapping ($2048\times 2048$ depth FBO) with slope-scaled bias and $3\times 3$ PCF} matches the overhead spotlight cone~\cite{learnopengl_shadows}. For navigation safety, \textbf{two-pass Sphere-vs-AABB resolution} clamps the camera position against each obstacle box and pushes it out along the minimum penetration vector, enabling corner sliding around the table legs and cube~\cite{ericson2004}. Finally, \textbf{additive point-sprite dust motes} (\texttt{GL\_SRC\_ALPHA, GL\_ONE} under \texttt{GL\_FRAMEBUFFER\_SRGB}) paired with perceptual luminance desaturation ($25\%$ toward Rec.\ 709 luma) achieve a cohesive survival-horror look~\cite{learnopengl_blending}.
 
 \subsection{Graphics model}
-The rendering pipeline runs in two passes every frame under OpenGL 4.1 Core Profile with \texttt{GL\_DEPTH\_TEST}, back-face culling (\texttt{GL\_CULL\_FACE}), and gamma-corrected output (\texttt{GL\_FRAMEBUFFER\_SRGB}):
+The rendering pipeline runs in three passes every frame under OpenGL 4.1 Core Profile with \texttt{GL\_DEPTH\_TEST}, back-face culling (\texttt{GL\_CULL\_FACE}), and gamma-corrected sRGB output (\texttt{GL\_FRAMEBUFFER\_SRGB}):
 \begin{enumerate}
     \item \textbf{Pass 1 (Shadow Depth Pass)}: Using \texttt{depthMap.vert} and \texttt{depthMap.frag}, the scene (excluding the lamp shade so it does not occlude its own bulb) is rendered from the hanging lamp's perspective into an off-screen depth framebuffer (\texttt{shadowMapFBO}) using:
     \[
         M_{\text{light}} = P_{\text{persp}}(64^\circ, 1.0, 0.25, 6.0) \cdot V_{\text{lookAt}}(\mathbf{p}_{\text{lamp}}, \mathbf{0}, (0, 0, -1)).
     \]
     Using $(0, 0, -1)$ as the up vector avoids collinearity with the downward view direction $(0, -1, 0)$.
-    \item \textbf{Pass 2 (Camera Shading Pass)}: Vertices are transformed by $\mathbf{P} \cdot \mathbf{V} \cdot \mathbf{M}$ into clip space, while normals are transformed into eye space via $\mathbf{N} = (\mathbf{V}\mathbf{M})^{-T}$~\cite{opengl_redbook}. In \texttt{shaderStart.frag}, lighting is evaluated in eye space (viewer at the origin) using the Phong reflection model~\cite{phong1975} modulated by diffuse sRGB textures, linear specular masks, spotlight cone attenuation, $3\times 3$ PCF shadow occlusion, and exponential squared black fog $\exp(-(\|\mathbf{p}_{\text{eye}}\| \cdot \rho)^2)$.
+    \item \textbf{Pass 2 (Opaque Camera Shading Pass)}: Vertices are transformed by $\mathbf{P} \cdot \mathbf{V} \cdot \mathbf{M}$ into clip space, while normals transform into eye space via $\mathbf{N} = (\mathbf{V}\mathbf{M})^{-T}$~\cite{opengl_redbook}. In \texttt{shaderStart.frag}, lighting is evaluated in eye space using the Phong reflection model~\cite{phong1975} modulated by diffuse sRGB textures, linear specular masks, spotlight cone attenuation, $3\times 3$ PCF shadow occlusion, subtle horror luminance grading, and exponential squared black fog $\exp(-(\|\mathbf{p}_{\text{eye}}\| \cdot \rho)^2)$.
+    \item \textbf{Pass 3 (Atmospheric Dust Pass)}: With depth writes disabled (\texttt{glDepthMask(GL\_FALSE)}) and linear additive blending (\texttt{GL\_SRC\_ALPHA, GL\_ONE})~\cite{learnopengl_blending}, \texttt{dust.vert} and \texttt{dust.frag} draw 420 perspective-scaled point sprites (\texttt{GL\_PROGRAM\_POINT\_SIZE}) whose intensity depends on the spotlight cone, player flashlight, shadow-map visibility, and fog, shaped into soft circular motes via \texttt{gl\_PointCoord}.
 \end{enumerate}
 
 \subsection{Data structures}
 \begin{itemize}
     \item \texttt{gps::Vertex}: Interleaved vertex record storing \texttt{Position} (\texttt{vec3}), \texttt{Normal} (\texttt{vec3}), and \texttt{TexCoords} (\texttt{vec2}).
     \item \texttt{gps::Texture}: Stores OpenGL texture handle \texttt{id}, sampler uniform name \texttt{type} (\texttt{"diffuseTexture"}, \texttt{"specularTexture"}), and asset path.
-    \item \texttt{gps::Cubelet}: Represents each of the 27 Rubik's Cube pieces via logical integer grid coordinates \texttt{gridPos} $\in \{-1,0,1\}^3$, local quaternion \texttt{orientation}, and a 6-element boolean array \texttt{hasSticker} indicating exterior faces.
-    \item \texttt{RenderMode} and \texttt{CameraMode}: Enumerations managing polygon fill/shading modes (\texttt{SOLID}, \texttt{WIREFRAME}, \texttt{FLAT}, \texttt{SMOOTH}) and navigation state (\texttt{CAMERA\_HUMAN}, \texttt{CAMERA\_FREE}).
+    \item \texttt{gps::Cubelet} and \texttt{gps::SliceMove}: \texttt{Cubelet} stores logical integer grid coordinates \texttt{gridPos} $\in \{-1,0,1\}^3$, accumulated quaternion \texttt{orientation}, and 6-element boolean array \texttt{hasSticker}; \texttt{SliceMove} encapsulates queued turns (\texttt{face}, \texttt{clockwise}, \texttt{duration}, \texttt{recordHistory}).
+    \item \texttt{gps::AABB}: Axis-aligned bounding box (\texttt{min}, \texttt{max} in \texttt{vec3}) used for Sphere-vs-AABB collision checks.
+    \item \texttt{gps::DustParticle} and \texttt{gps::DustVertex}: CPU particle state (anchor, velocity, turbulence phase/frequency/amplitude, size, base alpha) and packed GPU vertex stream uploaded each frame.
+    \item \texttt{RenderMode} and \texttt{CameraMode}: Enumerations managing shading modes (\texttt{SOLID}, \texttt{WIREFRAME}, \texttt{FLAT}, \texttt{SMOOTH}) and navigation modes (\texttt{CAMERA\_HUMAN}, \texttt{CAMERA\_FREE}).
 \end{itemize}
 
 \subsection{Class hierarchy}
@@ -125,12 +132,19 @@ The application follows a modular composition architecture reusing the course co
     \item \texttt{gps::Camera}: Encapsulates Euler angles (\texttt{yaw}, \texttt{pitch} clamped to $[-89^\circ, 89^\circ]$), orthonormal basis vectors, and \texttt{glm::lookAt} view matrix generation.
     \item \texttt{gps::Mesh}: Manages GPU \texttt{VAO}, \texttt{VBO}, and \texttt{EBO} buffers and binds diffuse/specular textures during \texttt{Draw()}.
     \item \texttt{gps::Model3D}: Wavefront \texttt{.obj} parser wrapper built atop \texttt{tiny\_obj\_loader}~\cite{tinyobj} and \texttt{stb\_image}~\cite{stb_image}.
-    \item \texttt{gps::RubiksCube}: Owns shared chamfered cubelet and beveled sticker \texttt{gps::Mesh} instances, manages the 27 \texttt{Cubelet} records, and renders them hierarchically.
-    \item \texttt{gps::SceneEnvironment}: Loads mipmapped sRGB/linear PNG textures and builds procedural \texttt{gps::Mesh} geometry for the wooden table, four legs, stitched desk mat, dark floor, and hanging zenithal lamp.
+    \item \texttt{gps::RubiksCube}: Owns shared chamfered cubelet and beveled sticker \texttt{gps::Mesh} instances, manages the 27 \texttt{Cubelet} records, executes queued/scrambled/inverse-solved slice animations, and renders them hierarchically.
+    \item \texttt{gps::SceneEnvironment}: Loads mipmapped sRGB/linear PNG textures, builds procedural \texttt{gps::Mesh} geometry for the wooden table, four legs, stitched desk mat, dark floor, and hanging zenithal lamp, and exposes static \texttt{AABB} collision bounds.
+    \item \texttt{gps::DustSystem}: Simulates 420 turbulent dust motes distributed in uneven pockets inside the spotlight cone and streams their dynamic \texttt{VAO}/\texttt{VBO} point-sprite attributes to the GPU.
 \end{itemize}
 
 \section{Graphical user interface presentation / user manual}
-\textit{(To be completed in Phase 5 with annotated screenshots of the final scene, inspection mode, rendering modes, and shadow depth map.)}
+To preserve the immersive survival-horror presentation without cluttering the viewport, the graphical interface relies on direct 3D viewport feedback (smooth camera/object transitions, real-time light cones, soft shadows, and floating dust) backed by clear console state notifications via GLFW~\cite{glfw_docs}. Two dedicated visual overlays assist inspection and debugging:
+\begin{itemize}
+    \item \textbf{Cursor capture toggle (\texttt{TAB})}: Locks the cursor for seamless $360^\circ$ head-look or quaternion cube rotation, and releases it when interacting with desktop windows.
+    \item \textbf{Linearized Shadow Depth Map view (\texttt{M})}: Replaces the main pass with a full-screen quad previewing the $2048\times 2048$ depth texture rendered from the hanging lamp's perspective.
+\end{itemize}
+
+Table~\ref{tab:controls} summarizes all interactive keyboard and mouse controls available in the final application.
 
 \begin{table}[H]
 \centering
@@ -142,33 +156,34 @@ The application follows a modular composition architecture reusing the course co
 \texttt{Right-Click} & Pick up / Put down Rubik's Cube (Resident Evil inspection) \\
 \texttt{Mouse Wheel} & Adjust inspection viewing distance \\
 \texttt{C} & Toggle Human Camera (default, fixed) $\leftrightarrow$ Free Camera \\
-\texttt{Z Q S D} / \texttt{W A S D} / Arrows & Move camera (Free Camera mode only) \\
+\texttt{Z Q S D} / \texttt{W A S D} / Arrows & Move camera (Free Camera mode only, with collisions) \\
 \texttt{Space} / \texttt{Left Shift} & Move camera up / down (Free Camera mode only) \\
+\texttt{5} / \texttt{6} / \texttt{7} / \texttt{8} / \texttt{9} / \texttt{0} & Rotate slice U / D / L / R / F / B (+\texttt{Shift} = counter-clockwise) \\
+\texttt{R} / \texttt{V} & Scramble cube (20 moves) / Auto-solve (reverse history) \\
 \texttt{1} / \texttt{2} / \texttt{3} / \texttt{4} & Solid / Wireframe / Flat / Smooth rendering mode \\
 \texttt{J}/\texttt{L}, \texttt{I}/\texttt{K}, \texttt{U}/\texttt{O}, \texttt{P} & Rotate / Translate / Scale cube on table / Auto-rotate \\
-\texttt{F} / \texttt{G} / \texttt{B} / \texttt{M} & Toggle Flashlight / Dim global light / Fog / Depth Map debug \\
+\texttt{F} / \texttt{G} / \texttt{B} / \texttt{T} / \texttt{M} & Toggle Flashlight / Global fill / Fog / Dust / Depth Map debug \\
 \texttt{TAB} / \texttt{ESC} & Release/capture cursor / Exit inspection or quit \\
 \bottomrule
 \end{tabular}
-\caption{Current interactive keyboard and mouse controls (Phases 1--3).}
+\caption{Complete interactive keyboard and mouse controls.}
 \label{tab:controls}
 \end{table}
 
 \section{Conclusions and further developments}
-Phases 1 through 3 establish a functional interactive OpenGL 4.1 scene featuring a procedural 3$\times$3$\times$3 Rubik's Cube, mipmapped diffuse and specular textures, dual camera navigation, quaternion-based Resident Evil inspection, pitch-black atmospheric isolation, and $2048\times 2048$ PCF Shadow Mapping.
+This project delivers a complete real-time OpenGL 4.1 Core Profile interactive scene centered on a procedural $3\times 3\times 3$ Rubik's Cube in a dark survival-horror setting. All specification objectives are implemented and verified: direct keyboard/mouse transformations, Human and Free camera navigation protected by Sphere-vs-AABB collision detection, quaternion-based Resident Evil inspection, smoothstep-animated slice turns with scramble and inverse auto-solve, four rendering modes, mipmapped diffuse/specular textures, multi-source lighting, $2048\times 2048$ PCF shadow mapping, subtle horror luminance grading, and shadow-occluded atmospheric dust particles.
 
-Upcoming developments in Phases 4 and 5 include:
+Possible future extensions include:
 \begin{itemize}
-    \item Independent animated rotations of the six Rubik's Cube slices with smooth easing and scramble sequences.
-    \item Axis-aligned bounding box (AABB) collision detection in Free Camera mode against the table, Rubik's Cube, and floor.
-    \item Floating dust particles illuminated inside the zenithal spotlight cone.
-    \item Final UI screenshots and completion of Sections 5 and 6.
+    \item Integrating a two-phase optimal Rubik's Cube solver (such as Kociemba's algorithm) instead of move-history reversal.
+    \item Adding spatialized audio clips for plastic cube clicks and ambient room hum.
+    \item Upgrading materials from Blinn-Phong specular masks to physically based metallic-roughness rendering (PBR).
 \end{itemize}
 
 \section{References}
 \begingroup
 \renewcommand{\section}[2]{}% suppress default bibliography heading so Section 7 stays exact
-\begin{thebibliography}{9}
+\begin{thebibliography}{12}
 
 \bibitem{opengl_spec}
 Khronos Group, \textit{The OpenGL Graphics System: A Specification (Core Profile 4.1--4.6)}, 2023. \url{https://www.khronos.org/opengl/}
@@ -193,6 +208,12 @@ W. T. Reeves, D. H. Salesin, and R. L. Cook, ``Rendering antialiased shadows wit
 
 \bibitem{learnopengl_shadows}
 J. de Vries, \textit{LearnOpenGL -- Shadow Mapping and Percentage-Closer Filtering}, 2024. \url{https://learnopengl.com/Advanced-Lighting/Shadows/Shadow-Mapping}
+
+\bibitem{learnopengl_blending}
+J. de Vries, \textit{LearnOpenGL -- Blending and Framebuffer Gamma Correction}, 2024. \url{https://learnopengl.com/Advanced-OpenGL/Blending}
+
+\bibitem{ericson2004}
+C. Ericson, \textit{Real-Time Collision Detection}, Morgan Kaufmann, 2004.
 
 \bibitem{stb_image}
 S. Barrett, \textit{stb\_image: Single-file public domain image loader for C/C++}, 2023. \url{https://github.com/nothings/stb}

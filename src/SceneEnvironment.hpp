@@ -11,6 +11,12 @@
 
 namespace gps {
 
+    // Axis-aligned bounding box used for camera-vs-scene collision detection
+    struct AABB {
+        glm::vec3 min;
+        glm::vec3 max;
+    };
+
     // Shared texture loader with mipmaps and proper sRGB / linear internal format
     GLuint loadTexture2D(const std::string& path, bool isSRGB, bool clampToEdge = false);
 
@@ -33,6 +39,9 @@ namespace gps {
 
         // Top surface height (table top + desk mat) where the Rubik's Cube rests
         float getSurfaceTopY() const;
+
+        // Static scene obstacle AABBs (table top, four legs, overhead lamp)
+        std::vector<AABB> getCollisionBoxes() const;
 
     private:
         void buildTableMeshes();

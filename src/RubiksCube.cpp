@@ -5,6 +5,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <cmath>
+
 namespace gps {
 
     namespace {
@@ -85,7 +87,8 @@ namespace gps {
         }
     } // namespace
 
-    RubiksCube::RubiksCube() {
+    RubiksCube::RubiksCube()
+        : rng(std::random_device{}()) {
         // Load shared sticker grain (diffuse) and shine mask (specular) textures once on the GPU
         stickerDiffuseTex = loadTexture2D("textures/sticker_diffuse.png", true, true);
         stickerSpecularTex = loadTexture2D("textures/sticker_specular.png", false, true);
@@ -125,6 +128,110 @@ namespace gps {
 
     float RubiksCube::getLocalHalfExtent() const {
         return cubeletSpacing + cubeletHalfSize;
+    }
+
+    bool RubiksCube::isAnimating() const {
+        return animating || !moveQueue.empty();
+    }
+
+    bool RubiksCube::isCubeletInFace(const Cubelet& c, CubeFace face) const {
+        switch (face) {
+            case FACE_RIGHT: return c.gridPos.x == 1;
+            case FACE_LEFT:  return c.gridPos.x == -1;
+            case FACE_UP:    return c.gridPos.y == 1;
+            case FACE_DOWN:  return c.gridPos.y == -1;
+            case FACE_FRONT: return c.gridPos.z == 1;
+            case FACE_BACK:  return c.gridPos.z == -1;
+        }
+        return false;
+    }
+
+    glm::vec3 RubiksCube::getFaceAxis(CubeFace face) const {
+        return kFaceFrames[static_cast<size_t>(face)].normal;
+    }
+
+    void RubiksCube::queueMove(CubeFace face, bool clockwise) {
+        moveQueue.push_back({face, clockwise, 0.22f, true});
+    }
+
+    void RubiksCube::scramble(int moveCount) {
+        std::uniform_int_distribution<int> faceDist(0, 5);
+        std::uniform_int_distribution<int> dirDist(0, 1);
+
+        int prevFace = -1;
+        for (int i = 0; i < moveCount; ++i) {
+            int f = faceDist(rng);
+            // Avoid picking the exact same face twice in a row so moves do not trivially cancel
+            while (f == prevFace) {
+                f = faceDist(rng);
+            }
+            prevFace = f;
+            bool cw = (dirDist(rng) == 0);
+            moveQueue.push_back({static_cast<CubeFace>(f), cw, 0.10f, true});
+        }
+    }
+
+    void RubiksCube::solve() {
+        // Wait until any active sequence finishes so history stays consistent
+        if (animating || !moveQueue.empty() || moveHistory.empty()) {
+            return;
+        }
+        // Replay the inverse of every recorded move in reverse order
+        for (auto it = moveHistory.rbegin(); it != moveHistory.rend(); ++it) {
+            moveQueue.push_back({it->face, !it->clockwise, 0.10f, false});
+        }
+        moveHistory.clear();
+    }
+
+    void RubiksCube::commitCurrentMove() {
+        // Snap the 9 cubelets of the active slice cleanly onto their new 90-degree grid slots
+        float targetAngle = currentMove.clockwise ? glm::radians(-90.0f) : glm::radians(90.0f);
+        glm::vec3 axis = getFaceAxis(currentMove.face);
+        glm::quat snapQuat = glm::angleAxis(targetAngle, axis);
+
+        for (auto& c : cubelets) {
+            if (!isCubeletInFace(c, currentMove.face)) {
+                continue;
+            }
+            glm::vec3 rotatedPos = snapQuat * glm::vec3(c.gridPos);
+            c.gridPos = glm::ivec3(
+                static_cast<int>(std::lround(rotatedPos.x)),
+                static_cast<int>(std::lround(rotatedPos.y)),
+                static_cast<int>(std::lround(rotatedPos.z))
+            );
+            c.orientation = glm::normalize(snapQuat * c.orientation);
+        }
+
+        if (currentMove.recordHistory) {
+            moveHistory.push_back(currentMove);
+        }
+    }
+
+    void RubiksCube::update(float deltaTime) {
+        if (!animating) {
+            if (moveQueue.empty()) {
+                return;
+            }
+            currentMove = moveQueue.front();
+            moveQueue.pop_front();
+            animating = true;
+            animProgress = 0.0f;
+        }
+
+        animProgress += deltaTime / currentMove.duration;
+        while (animating && animProgress >= 1.0f) {
+            float overshootTime = (animProgress - 1.0f) * currentMove.duration;
+            commitCurrentMove();
+
+            if (!moveQueue.empty()) {
+                currentMove = moveQueue.front();
+                moveQueue.pop_front();
+                animProgress = overshootTime / currentMove.duration;
+            } else {
+                animating = false;
+                animProgress = 0.0f;
+            }
+        }
     }
 
     void RubiksCube::buildChamferedCubeMesh(float halfSize, float bevel) {
@@ -260,10 +367,25 @@ namespace gps {
                           bool depthPass) const {
         shader.useShaderProgram();
 
+        glm::mat4 activeSliceMat(1.0f);
+        if (animating) {
+            float t = glm::clamp(animProgress, 0.0f, 1.0f);
+            // Smoothstep easing: accelerates smoothly from rest and decelerates gently into the 90-degree snap
+            float eased = t * t * (3.0f - 2.0f * t);
+            float targetAngle = currentMove.clockwise ? glm::radians(-90.0f) : glm::radians(90.0f);
+            glm::quat sliceQuat = glm::angleAxis(targetAngle * eased, getFaceAxis(currentMove.face));
+            activeSliceMat = glm::mat4_cast(sliceQuat);
+        }
+
         for (const auto& c : cubelets) {
-            // Child matrix = root cube matrix -> shifted to (x,y,z) grid slot -> local cubelet rotation
+            // If this cubelet belongs to the turning slice, rotate its local orbit around the cube center first
+            glm::mat4 sliceRoot = (animating && isCubeletInFace(c, currentMove.face))
+                                      ? (rootModel * activeSliceMat)
+                                      : rootModel;
+
+            // Child matrix = (root * sliceAnim) -> shifted to (x,y,z) grid slot -> committed local orientation
             glm::vec3 localOffset = glm::vec3(c.gridPos) * cubeletSpacing;
-            glm::mat4 cubeletModel = glm::translate(rootModel, localOffset) * glm::mat4_cast(c.orientation);
+            glm::mat4 cubeletModel = glm::translate(sliceRoot, localOffset) * glm::mat4_cast(c.orientation);
 
             glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(cubeletModel));
             // During the shadow depth pass only geometry matters, so we skip material and normal uniforms

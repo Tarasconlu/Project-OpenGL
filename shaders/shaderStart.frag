@@ -237,6 +237,11 @@ void main()
         );
     }
 
+    // Subtle horror color grading: slightly desaturate vivid colors and dim exposure without losing base hues
+    float luma = dot(totalLight, vec3(0.2126f, 0.7152f, 0.0722f));
+    totalLight = mix(totalLight, vec3(luma), 0.25f);
+    totalLight *= vec3(0.84f, 0.86f, 0.89f); // Subtle cool slate dampening
+
     // Exponential squared fog fading to pure black (0,0,0) in the distance
     if (fogEnabled == 1) {
         float distFromCamera = length(fPosEye.xyz);

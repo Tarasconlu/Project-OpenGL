@@ -19,11 +19,13 @@
 #include "Camera.hpp"
 #include "RubiksCube.hpp"
 #include "SceneEnvironment.hpp"
+#include "DustSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 // Window state
 int glWindowWidth = 1280;
@@ -95,11 +97,11 @@ glm::quat inspectCubeQuat = currentCubeQuat;
 // 1. Zenithal spotlight hanging above the desk mat (casts shadows + keeps room in black darkness)
 glm::vec3 zenithSpotPos(0.0f, 2.35f, 0.0f);
 glm::vec3 zenithSpotDir(0.0f, -1.0f, 0.0f);
-glm::vec3 zenithSpotColor(1.0f, 0.94f, 0.84f);
+glm::vec3 zenithSpotColor(0.76f, 0.72f, 0.64f);
 
 // 2. Local point light just beneath the bulb to illuminate the inner lamp shade
 glm::vec3 bulbPointPos(0.0f, 2.30f, 0.0f);
-glm::vec3 bulbPointColor(1.0f, 0.88f, 0.65f);
+glm::vec3 bulbPointColor(0.76f, 0.67f, 0.50f);
 
 // 3. Global directional light (very faint night fill, toggleable with G)
 glm::vec3 dirLightDir(0.4f, 1.0f, 0.3f);
@@ -109,9 +111,10 @@ bool dirLightEnabled = false;
 // 4. Optional player flashlight (toggleable with F)
 bool flashlightEnabled = false;
 
-// Black distance fog (toggleable with B)
+// Black distance fog (toggleable with B) & illuminated floating dust (toggleable with T)
 bool fogEnabled = true;
 float fogDensity = 0.16f;
+bool dustEnabled = true;
 
 // Shadow mapping resources & debug toggle (M)
 GLuint shadowMapFBO = 0;
@@ -121,10 +124,12 @@ bool showDepthMap = false;
 // Scene objects & shaders
 std::unique_ptr<gps::RubiksCube> rubiksCube;
 std::unique_ptr<gps::SceneEnvironment> sceneEnv;
+std::unique_ptr<gps::DustSystem> dustSystem;
 std::unique_ptr<gps::Mesh> screenQuadMesh;
 gps::Shader mainShader;
 gps::Shader depthMapShader;
 gps::Shader screenQuadShader;
+gps::Shader dustShader;
 
 // Cached uniform locations (mainShader)
 glm::mat4 projection;
@@ -166,6 +171,24 @@ GLint isEmissiveLoc = -1;
 // Cached uniform locations (depthMapShader)
 GLint depthModelLoc = -1;
 GLint depthLightSpaceLoc = -1;
+
+// Cached uniform locations (dustShader)
+GLint dustViewLoc = -1;
+GLint dustProjLoc = -1;
+GLint dustLightSpaceLoc = -1;
+GLint dustViewportHeightLoc = -1;
+GLint dustShadowMapLoc = -1;
+GLint dustSpotPosLoc = -1;
+GLint dustSpotDirLoc = -1;
+GLint dustSpotColorLoc = -1;
+GLint dustSpotCutOffLoc = -1;
+GLint dustSpotOuterCutOffLoc = -1;
+GLint dustFlashEnabledLoc = -1;
+GLint dustFlashCutOffLoc = -1;
+GLint dustFlashOuterCutOffLoc = -1;
+GLint dustDirLightEnabledLoc = -1;
+GLint dustFogEnabledLoc = -1;
+GLint dustFogDensityLoc = -1;
 
 void applyRenderMode(RenderMode mode) {
     currentRenderMode = mode;
@@ -210,9 +233,13 @@ void windowResizeCallback(GLFWwindow* /*window*/, int width, int height) {
         100.0f
     );
     glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
+
+    dustShader.useShaderProgram();
+    glUniformMatrix4fv(dustProjLoc, 1, GL_FALSE, glm::value_ptr(projection));
+    glUniform1f(dustViewportHeightLoc, static_cast<float>(retinaHeight));
 }
 
-void keyboardCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mode*/) {
+void keyboardCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int mods) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
         if (isInspecting) {
             toggleInspectMode();
@@ -243,6 +270,29 @@ void keyboardCallback(GLFWwindow* window, int key, int /*scancode*/, int action,
         if (key == GLFW_KEY_B) {
             fogEnabled = !fogEnabled;
             std::cout << "[Atmosphere] Brouillard noir : " << (fogEnabled ? "ON" : "OFF") << "\n";
+        }
+        if (key == GLFW_KEY_T) {
+            dustEnabled = !dustEnabled;
+            std::cout << "[Atmosphere] Poussieres lumineuses : " << (dustEnabled ? "ON" : "OFF") << "\n";
+        }
+
+        // Rubik's Cube slice rotations (Shift reverses direction) and Scramble / Solve
+        bool clockwise = (mods & GLFW_MOD_SHIFT) == 0;
+        if (rubiksCube) {
+            if (key == GLFW_KEY_5) rubiksCube->queueMove(gps::FACE_UP, clockwise);
+            if (key == GLFW_KEY_6) rubiksCube->queueMove(gps::FACE_DOWN, clockwise);
+            if (key == GLFW_KEY_7) rubiksCube->queueMove(gps::FACE_LEFT, clockwise);
+            if (key == GLFW_KEY_8) rubiksCube->queueMove(gps::FACE_RIGHT, clockwise);
+            if (key == GLFW_KEY_9) rubiksCube->queueMove(gps::FACE_FRONT, clockwise);
+            if (key == GLFW_KEY_0) rubiksCube->queueMove(gps::FACE_BACK, clockwise);
+            if (key == GLFW_KEY_R) {
+                rubiksCube->scramble(20);
+                std::cout << "[Rubik's] Melange aleatoire (20 mouvements)...\n";
+            }
+            if (key == GLFW_KEY_V) {
+                rubiksCube->solve();
+                std::cout << "[Rubik's] Resolution inverse en cours...\n";
+            }
         }
 
         if (key == GLFW_KEY_TAB) {
@@ -311,6 +361,66 @@ void mouseCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
     }
 }
 
+void resolveCameraCollisions(glm::vec3& camPos) {
+    const float camRadius = 0.18f;
+
+    std::vector<gps::AABB> obstacles = sceneEnv->getCollisionBoxes();
+    // Add the Rubik's Cube bounding box only while it rests on the table (not held in front of the lens)
+    if (!isInspecting && rubiksCube) {
+        float halfH = currentCubeScale * rubiksCube->getLocalHalfExtent();
+        float yawRad = glm::radians(tableCubeYaw);
+        float halfXZ = halfH * (std::abs(std::cos(yawRad)) + std::abs(std::sin(yawRad)));
+        obstacles.push_back({
+            currentCubePos - glm::vec3(halfXZ, halfH, halfXZ),
+            currentCubePos + glm::vec3(halfXZ, halfH, halfXZ)
+        });
+    }
+
+    // Two resolution passes ensure clean corner sliding between adjacent boxes (e.g. table & cube)
+    for (int iter = 0; iter < 2; ++iter) {
+        for (const auto& box : obstacles) {
+            glm::vec3 closest = glm::clamp(camPos, box.min, box.max);
+            glm::vec3 diff = camPos - closest;
+            float distSq = glm::dot(diff, diff);
+
+            if (distSq >= camRadius * camRadius) {
+                continue;
+            }
+
+            if (distSq > 1e-8f) {
+                float dist = std::sqrt(distSq);
+                camPos += (diff / dist) * (camRadius - dist);
+            } else {
+                // Camera center landed inside the AABB: push out through the closest face
+                float dxMin = camPos.x - box.min.x;
+                float dxMax = box.max.x - camPos.x;
+                float dyMin = camPos.y - box.min.y;
+                float dyMax = box.max.y - camPos.y;
+                float dzMin = camPos.z - box.min.z;
+                float dzMax = box.max.z - camPos.z;
+
+                float minPen = dxMin;
+                int axis = 0;
+                float dir = -1.0f;
+                if (dxMax < minPen) { minPen = dxMax; axis = 0; dir =  1.0f; }
+                if (dyMin < minPen) { minPen = dyMin; axis = 1; dir = -1.0f; }
+                if (dyMax < minPen) { minPen = dyMax; axis = 1; dir =  1.0f; }
+                if (dzMin < minPen) { minPen = dzMin; axis = 2; dir = -1.0f; }
+                if (dzMax < minPen) { minPen = dzMax; axis = 2; dir =  1.0f; }
+
+                if (axis == 0) camPos.x = (dir < 0.0f ? box.min.x : box.max.x) + dir * camRadius;
+                if (axis == 1) camPos.y = (dir < 0.0f ? box.min.y : box.max.y) + dir * camRadius;
+                if (axis == 2) camPos.z = (dir < 0.0f ? box.min.z : box.max.z) + dir * camRadius;
+            }
+        }
+    }
+
+    // Clamp inside the room floor (-1.20m), ceiling, and outer dark perimeter
+    camPos.y = std::clamp(camPos.y, -1.20f + camRadius, 3.20f);
+    camPos.x = std::clamp(camPos.x, -6.50f, 6.50f);
+    camPos.z = std::clamp(camPos.z, -6.50f, 6.50f);
+}
+
 void processMovement() {
     float step = cameraMoveSpeed * deltaTime;
 
@@ -335,19 +445,17 @@ void processMovement() {
             myCamera.move(gps::MOVE_DOWN, step);
         }
 
-        // Keep camera above floor level (full table/cube collision comes in Phase 4)
+        // Resolve Sphere-vs-AABB collisions against floor, table, legs, lamp, and Rubik's Cube
         glm::vec3 camPos = myCamera.getPosition();
-        if (camPos.y < -0.95f) {
-            camPos.y = -0.95f;
-            myCamera.setPosition(camPos);
-        }
+        resolveCameraCollisions(camPos);
+        myCamera.setPosition(camPos);
     }
 
     if (!isInspecting) {
         if (pressedKeys[GLFW_KEY_J]) tableCubeYaw -= 90.0f * deltaTime;
         if (pressedKeys[GLFW_KEY_L]) tableCubeYaw += 90.0f * deltaTime;
-        if (pressedKeys[GLFW_KEY_I]) tableCubeXZ.z -= 1.2f * deltaTime;
-        if (pressedKeys[GLFW_KEY_K]) tableCubeXZ.z += 1.2f * deltaTime;
+        if (pressedKeys[GLFW_KEY_I]) tableCubeXZ.z = std::max(-0.90f, tableCubeXZ.z - 1.2f * deltaTime);
+        if (pressedKeys[GLFW_KEY_K]) tableCubeXZ.z = std::min( 0.90f, tableCubeXZ.z + 1.2f * deltaTime);
         if (pressedKeys[GLFW_KEY_U]) cubeScale = std::max(0.08f, cubeScale - 0.15f * deltaTime);
         if (pressedKeys[GLFW_KEY_O]) cubeScale = std::min(0.28f, cubeScale + 0.15f * deltaTime);
 
@@ -375,6 +483,13 @@ void processMovement() {
     currentCubePos = glm::mix(currentCubePos, targetPos, interpFactor);
     currentCubeScale = glm::mix(currentCubeScale, targetScale, interpFactor);
     currentCubeQuat = glm::normalize(glm::slerp(currentCubeQuat, targetQuat, interpFactor));
+
+    if (rubiksCube) {
+        rubiksCube->update(deltaTime);
+    }
+    if (dustEnabled && dustSystem) {
+        dustSystem->update(deltaTime, static_cast<float>(glfwGetTime()));
+    }
 }
 
 static void glfwErrorCallback(int error, const char* description) {
@@ -396,7 +511,7 @@ bool initOpenGLWindow() {
     glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Phase 3 (Shadow Mapping)", nullptr, nullptr);
+    glWindow = glfwCreateWindow(glWindowWidth, glWindowHeight, "Rubik's Cube 3D - Interactive OpenGL Scene", nullptr, nullptr);
     if (!glWindow) {
         std::cerr << "ERROR: could not open window with GLFW3\n";
         glfwTerminate();
@@ -502,6 +617,7 @@ glm::mat4 computeLightSpaceTrMatrix() {
 void initObjects() {
     sceneEnv = std::make_unique<gps::SceneEnvironment>(zenithSpotPos);
     rubiksCube = std::make_unique<gps::RubiksCube>();
+    dustSystem = std::make_unique<gps::DustSystem>(420);
     currentCubePos = glm::vec3(
         tableCubeXZ.x,
         sceneEnv->getSurfaceTopY() + cubeScale * rubiksCube->getLocalHalfExtent(),
@@ -523,6 +639,7 @@ void initShaders() {
     mainShader.loadShader("shaders/shaderStart.vert", "shaders/shaderStart.frag");
     depthMapShader.loadShader("shaders/depthMap.vert", "shaders/depthMap.frag");
     screenQuadShader.loadShader("shaders/screenQuad.vert", "shaders/screenQuad.frag");
+    dustShader.loadShader("shaders/dust.vert", "shaders/dust.frag");
 }
 
 void initUniforms() {
@@ -589,6 +706,33 @@ void initUniforms() {
     screenQuadShader.useShaderProgram();
     glUniform1f(glGetUniformLocation(screenQuadShader.shaderProgram, "nearPlane"), LIGHT_NEAR_PLANE);
     glUniform1f(glGetUniformLocation(screenQuadShader.shaderProgram, "farPlane"), LIGHT_FAR_PLANE);
+
+    dustShader.useShaderProgram();
+    dustViewLoc = glGetUniformLocation(dustShader.shaderProgram, "view");
+    dustProjLoc = glGetUniformLocation(dustShader.shaderProgram, "projection");
+    dustLightSpaceLoc = glGetUniformLocation(dustShader.shaderProgram, "lightSpaceTrMatrix");
+    dustViewportHeightLoc = glGetUniformLocation(dustShader.shaderProgram, "viewportHeight");
+    dustShadowMapLoc = glGetUniformLocation(dustShader.shaderProgram, "shadowMap");
+    dustSpotPosLoc = glGetUniformLocation(dustShader.shaderProgram, "spotLightPosEye");
+    dustSpotDirLoc = glGetUniformLocation(dustShader.shaderProgram, "spotLightDirEye");
+    dustSpotColorLoc = glGetUniformLocation(dustShader.shaderProgram, "spotLightColor");
+    dustSpotCutOffLoc = glGetUniformLocation(dustShader.shaderProgram, "spotCutOff");
+    dustSpotOuterCutOffLoc = glGetUniformLocation(dustShader.shaderProgram, "spotOuterCutOff");
+    dustFlashEnabledLoc = glGetUniformLocation(dustShader.shaderProgram, "flashlightEnabled");
+    dustFlashCutOffLoc = glGetUniformLocation(dustShader.shaderProgram, "flashCutOff");
+    dustFlashOuterCutOffLoc = glGetUniformLocation(dustShader.shaderProgram, "flashOuterCutOff");
+    dustDirLightEnabledLoc = glGetUniformLocation(dustShader.shaderProgram, "dirLightEnabled");
+    dustFogEnabledLoc = glGetUniformLocation(dustShader.shaderProgram, "fogEnabled");
+    dustFogDensityLoc = glGetUniformLocation(dustShader.shaderProgram, "fogDensity");
+
+    glUniformMatrix4fv(dustProjLoc, 1, GL_FALSE, glm::value_ptr(projection));
+    glUniform1f(dustViewportHeightLoc, static_cast<float>(retinaHeight));
+    glUniform3fv(dustSpotColorLoc, 1, glm::value_ptr(zenithSpotColor));
+    glUniform1f(dustSpotCutOffLoc, glm::cos(glm::radians(17.0f)));
+    glUniform1f(dustSpotOuterCutOffLoc, glm::cos(glm::radians(30.0f)));
+    glUniform1f(dustFlashCutOffLoc, glm::cos(glm::radians(12.0f)));
+    glUniform1f(dustFlashOuterCutOffLoc, glm::cos(glm::radians(22.0f)));
+    glUniform1f(dustFogDensityLoc, fogDensity);
 }
 
 void drawSceneGeometry(gps::Shader& shader, const glm::mat4& view, bool depthPass) {
@@ -693,9 +837,30 @@ void renderScene() {
     glUniform1i(flatShadingLoc, currentRenderMode == RENDER_FLAT ? 1 : 0);
 
     drawSceneGeometry(mainShader, view, false);
+
+    // Render illuminated dust motes after opaque geometry so depth occlusion and additive blending work cleanly
+    if (dustEnabled && dustSystem) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        dustShader.useShaderProgram();
+        glUniformMatrix4fv(dustViewLoc, 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(dustLightSpaceLoc, 1, GL_FALSE, glm::value_ptr(lightSpaceTrMatrix));
+
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, depthMapTexture);
+        glUniform1i(dustShadowMapLoc, 2);
+
+        glUniform3fv(dustSpotPosLoc, 1, glm::value_ptr(spotPosEye));
+        glUniform3fv(dustSpotDirLoc, 1, glm::value_ptr(spotDirEye));
+        glUniform1i(dustFlashEnabledLoc, flashlightEnabled ? 1 : 0);
+        glUniform1i(dustDirLightEnabledLoc, dirLightEnabled ? 1 : 0);
+        glUniform1i(dustFogEnabledLoc, fogEnabled ? 1 : 0);
+
+        dustSystem->Draw(dustShader);
+    }
 }
 
 void cleanup() {
+    dustSystem.reset();
     rubiksCube.reset();
     sceneEnv.reset();
     screenQuadMesh.reset();
@@ -716,23 +881,22 @@ int main() {
     initFBO();
     initUniforms();
 
-    std::cout << "\n=== Controles Phase 3 (Jalon 3.2 - Ombres & Camera Humaine/Libre) ===\n"
-              << "C             : Basculer Camera HUMAINE (defaut, fixe) <-> Camera LIBRE (ZQSD)\n"
-              << "Souris        : Regarder autour (en mode normal)\n"
-              << "Clic droit    : Prendre/Reposer le Rubik's Cube\n"
-              << "  -> En inspection : Souris = tourner le cube, Molette = rapprocher/eloigner\n"
-              << "F / G / B / M : Torche / Lueur globale / Brouillard noir / Debug Depth Map\n"
-              << "TAB           : Liberer / Recapturer le curseur\n"
-              << "1/2/3/4       : Solid / Wireframe / Flat / Smooth\n"
-              << "J/L, I/K, U/O : Tourner / Translater / Redimensionner (sur table)\n"
-              << "P             : Auto-rotation\n"
-              << "ESC           : Quitter l'inspection ou le programme\n\n";
+    std::cout << "\n=== Interactive Controls ===\n"
+              << "C                 : Toggle Human Camera (default, fixed) <-> Free Camera (ZQSD)\n"
+              << "Mouse             : Look around (normal) / Rotate held cube (inspection)\n"
+              << "Right-Click       : Pick up / Put down Rubik's Cube (Scroll = zoom distance)\n"
+              << "5/6/7/8/9/0       : Rotate slice U/D/L/R/F/B (+ Shift = counter-clockwise)\n"
+              << "R / V             : Scramble (20 moves) / Auto-solve (reverse history)\n"
+              << "F / G / B / T / M : Flashlight / Global fill / Fog / Dust / Depth Map debug\n"
+              << "1 / 2 / 3 / 4     : Solid / Wireframe / Flat / Smooth shading\n"
+              << "J/L, I/K, U/O, P  : Rotate / Translate / Scale cube on table / Auto-rotate\n"
+              << "TAB / ESC         : Toggle cursor capture / Exit inspection or quit\n\n";
 
     lastFrameTime = static_cast<float>(glfwGetTime());
 
     while (!glfwWindowShouldClose(glWindow)) {
         float currentTime = static_cast<float>(glfwGetTime());
-        deltaTime = currentTime - lastFrameTime;
+        deltaTime = std::min(currentTime - lastFrameTime, 0.05f);
         lastFrameTime = currentTime;
 
         processMovement();

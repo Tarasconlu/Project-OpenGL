@@ -185,6 +185,35 @@ namespace gps {
         return matThickness;
     }
 
+    std::vector<AABB> SceneEnvironment::getCollisionBoxes() const {
+        std::vector<AABB> boxes;
+        boxes.reserve(6);
+
+        // Table top + desk mat top thickness
+        boxes.push_back({glm::vec3(-1.70f, -0.10f, -1.10f), glm::vec3(1.70f, matThickness, 1.10f)});
+
+        // Four wooden table legs reaching down to the floor (y = -1.20)
+        const float legHalfW = 0.055f;
+        const float legX = 1.48f;
+        const float legZ = 0.88f;
+        for (float sx : {-1.0f, 1.0f}) {
+            for (float sz : {-1.0f, 1.0f}) {
+                boxes.push_back({
+                    glm::vec3(sx * legX - legHalfW, -1.20f, sz * legZ - legHalfW),
+                    glm::vec3(sx * legX + legHalfW, -0.10f, sz * legZ + legHalfW)
+                });
+            }
+        }
+
+        // Overhead lamp shade and suspension cord
+        boxes.push_back({
+            lampPos + glm::vec3(-0.34f, -0.06f, -0.34f),
+            lampPos + glm::vec3( 0.34f,  1.20f,  0.34f)
+        });
+
+        return boxes;
+    }
+
     void SceneEnvironment::buildTableMeshes() {
         GLuint woodDiff = loadTexture2D("textures/wood_diffuse.png", true, false);
         GLuint woodSpec = loadTexture2D("textures/wood_specular.png", false, false);
