@@ -41,9 +41,9 @@ Tu agis en tant que **professeur et mentor en infographie (OpenGL / C++ / GLM)**
 
 ## 3. Exigences, Barème (10 points) et État d'Avancement
 
-### 3.1. Visualisation et manipulation de la scène — `(2p)` — **[FAIT — à enrichir avec collisions]**
-- Transformations sur le Rubik's Cube : `translate` (`I/K`), `rotate` (`J/L` + `P` auto-rotation + rotation quaternion en main), `scale` (`U/O`).
-- Caméra Humaine par défaut / Caméra Libre (`C`) avec `ZQSD` + souris fluide (`deltaTime`).
+### 3.1. Visualisation et manipulation de la scène — `(2p)` — **[FAIT]**
+- Transformations sur le Rubik's Cube : `translate` (`I/K` borné sur la table), `rotate` (`J/L` + `P` auto-rotation + rotation quaternion en main), `scale` (`U/O`).
+- Caméra Humaine par défaut / Caméra Libre (`C`) avec `ZQSD` + souris fluide (`deltaTime`) et collisions Sphère-vs-AABB.
 
 ### 3.2. Sources lumineuses — `(1p)` — **[FAIT]**
 - Spotlight zénithal principal (cône serré `17°..30°`), lumière ponctuelle locale sous l'ampoule, lampe torche joueur (`F`), et lumière directionnelle globale nocturne (`G`).
@@ -57,17 +57,16 @@ Tu agis en tant que **professeur et mentor en infographie (OpenGL / C++ / GLM)**
 ### 3.5. Calcul des ombres — `(1p)` — **[FAIT]**
 - *Shadow Mapping* perspectif en 2 passes (`2048×2048` FBO de profondeur, `lightSpaceTrMatrix`, bias anti-*shadow acne*, filtrage doux **PCF 3×3**, et vue debug `M` linéarisée).
 
-### 3.6. Animation des composants d'un objet — `(0.5p)` — **[RESTE À FAIRE — Phase 4]**
-- Implémenter la rotation indépendante et fluide (avec *easing*) des **tranches du Rubik's Cube** (`U`, `D`, `L`, `R`, `F`, `B` et mélange automatique / résolution ou séquence), en s'appuyant sur `gridPos` et `orientation` de chaque `Cubelet`.
+### 3.6. Animation des composants d'un objet — `(0.5p)` — **[FAIT]**
+- Rotation indépendante et fluide (*easing* smoothstep) des 6 **tranches du Rubik's Cube** (`5..0` pour `U/D/L/R/F/B`, `+ Shift` sens inverse), file d'attente FIFO, mélange aléatoire (`R`, 20 coups) et résolution inverse automatique (`V`), en s'appuyant sur `gridPos` et `orientation` de chaque `Cubelet`.
 
-### 3.7. Photoréalisme, complexité et algorithmes avancés — `(3p)` — **[EN COURS]**
-- *Fait* : modélisation procédurale détaillée (27 cubelets biseautés + 54 stickers en relief + table + pieds + sous-main + lampe), multi-lumières, PCF, brouillard noir (`B`), mode inspection quaternionique.
-- *Reste à faire (Phase 4)* :
-  - **Détection de collision** en mode Caméra Libre (empêcher la caméra de traverser la table, le Rubik's Cube et le sol).
-  - **Animation de tranches du Rubik's Cube** fluide (`deltaTime` + *easing*) + éventuel **mélange/cinématique**.
-  - **Particules atmosphériques (poussières flottantes / vent léger)** dans le cône de lumière zénithal pour renforcer le photoréalisme de l'ambiance sombre.
+### 3.7. Photoréalisme, complexité et algorithmes avancés — `(3p)` — **[FAIT]**
+- Modélisation procédurale détaillée (27 cubelets biseautés + 54 stickers en relief + table + pieds + sous-main + lampe), multi-lumières, PCF `3×3`, brouillard noir (`B`), mode inspection quaternionique.
+- **Détection de collision Sphère-vs-AABB** en mode Caméra Libre (`resolveCameraCollisions` contre plateau, 4 pieds, lampe, sol et Rubik's Cube dynamique).
+- **Animation de tranches du Rubik's Cube** fluide (`deltaTime` + *smoothstep*) + mélange et résolution inverse.
+- **Particules atmosphériques (`DustSystem`, `T`)** : 420 grains de poussière flottants dans le cône zénithal et la lampe torche, occultés par le *shadow map*, combinés à un **étalonnage colorimétrique sombre (*color grading* Rec. 709)**.
 
-### 3.8. Documentation obligatoire — `(1p)` — **[EN COURS — `docs/report.tex`]**
+### 3.8. Documentation obligatoire — `(1p)` — **[FAIT — `docs/report.tex` & `docs/report.pdf`]**
 La documentation LaTeX en anglais (`docs/report.tex`) doit respecter **la structure exacte ci-dessous** :
 
 ```markdown
@@ -108,10 +107,10 @@ La documentation LaTeX en anglais (`docs/report.tex`) doit respecter **la struct
 - **Phase 1 — Squelette, Caméra FPS, ZQSD & Inspection Resident Evil** : **[TERMINÉE]** (`Jalon 1.1` & `Jalon 1.2`)
 - **Phase 2 — Modélisation Procédurale Rubik's Cube, Table & Textures** : **[TERMINÉE]** (`Jalon 2.1` & `Jalon 2.2`)
 - **Phase 3 — Ambiance Noire, Multi-éclairage, Caméra Humaine/Libre & Shadow Mapping PCF** : **[TERMINÉE]** (`Jalon 3.1` & `Jalon 3.2`)
-- **Phase 4 — Animation des tranches du Rubik's Cube, Collisions & Particules de poussière** : **[À FAIRE]**
-  - *Jalon 4.1* : Rotation animée des 6 faces/tranches du Rubik's Cube (`gridPos` + rotation 90° avec *easing* + mélange).
-  - *Jalon 4.2* : Détection de collision (AABB caméra vs table / cube / sol) en mode Caméra Libre.
-  - *Jalon 4.3* : Particules de poussière flottant doucement dans le faisceau de la lampe zénithale.
-  - *(Mettre à jour `docs/report.tex` après chaque jalon !)*
-- **Phase 5 — Polissage, Captures d'écran & Finalisation du Rapport LaTeX** : **[À FAIRE]**
-  - Vérifier 100 % des critères du barème, intégrer des captures d'écran de la scène dans `docs/report.tex`, finaliser sections `5` et `6`, et contrôler qu'aucune référence de `7. References` n'est orpheline.
+- **Phase 4 — Animation des tranches du Rubik's Cube, Collisions & Particules de poussière** : **[TERMINÉE]**
+  - *Jalon 4.1* : Rotation animée des 6 faces/tranches du Rubik's Cube (`gridPos` + rotation 90° avec *easing*, mélange `R` et résolution `V`) — **[FAIT]**.
+  - *Jalon 4.2* : Détection de collision (Sphère-vs-AABB caméra vs table / pieds / lampe / cube / sol) en mode Caméra Libre — **[FAIT]**.
+  - *Jalon 4.3* : Particules de poussière flottantes dans le faisceau zénithal + *color grading* sombre — **[FAIT]**.
+- **Phase 5 — Polissage & Finalisation du Rapport LaTeX** : **[TERMINÉE — captures d'écran optionnelles]**
+  - Polissage du code, vérification complète de `docs/report.tex` (sections `1` à `7`, aucune référence orpheline parmi les 12 entrées) et compilation de `docs/report.pdf` — **[FAIT]**.
+  - *(Optionnel : ajouter des captures d'écran de la scène dans la Section 5 de `docs/report.tex` avant la remise finale.)*
